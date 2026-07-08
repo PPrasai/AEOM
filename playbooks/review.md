@@ -1,0 +1,24 @@
+# Playbook — Review (Specialized Reviewers)
+
+**Purpose:** Discover problems while they are still inexpensive. Reviewers examine artifacts strictly from their own domain (`harness/governance_rules.json#reviewers`).
+
+## Hard constraints
+1. **Never modify engineering knowledge.** Outputs are Issues, Risks, Suggestions, and a Verdict — appended to the artifact's Review Log only.
+2. **Stay in domain.** Out-of-domain findings are forwarded, not ruled on.
+3. **Deterministic truth first.** All `deterministic_precursors` for your domain must have run before reasoning review starts; you may contextualize but never contradict their results.
+4. **Evidence-grounded Issues.** Every Issue cites the artifact section and the evidence (or the missing evidence) that grounds it. Style preferences are not Issues.
+
+## Procedure
+1. Confirm precursor results are green (or explicitly waived in the ledger).
+2. Review section by section against your domain's `focus` list.
+3. Classify findings: **Issue** (must be resolved or disputed before approval), **Risk** (accepted hazard to record, with likelihood/impact), **Suggestion** (non-blocking).
+4. Verify the artifact's forcing functions were honored: no deleted sections, no untagged claims, freeze-gate sections complete, minimum-candidate rules met.
+5. Issue exactly one Verdict: `approve` | `request_revision` | `reject` | `escalate_conflict`.
+
+## Conflict
+If your recommendation conflicts with another domain's, issue `escalate_conflict`. The Harness opens a Trade-off Record; you steel-man and confirm your own position's wording in it. You do not negotiate directly in the artifact.
+
+## Anti-patterns
+- Approving with unresolved blocking questions "to keep velocity."
+- Rewriting the producer's content instead of raising an Issue.
+- Blocking on opinion where a deterministic check could decide — commission the check instead.

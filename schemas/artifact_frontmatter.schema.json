@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aeom/schemas/artifact_frontmatter.schema.json",
+  "title": "AEOM Artifact Front-matter",
+  "description": "Contract for the YAML front-matter every AEOM artifact must carry. This is what makes prose artifacts deterministically checkable: the Harness lints front-matter on every write and refuses transitions that violate schemas/artifact_state_machine.json.",
+  "type": "object",
+  "required": ["artifact_id", "artifact_type", "project", "version", "state", "risk_tier", "depends_on", "owners"],
+  "additionalProperties": true,
+  "properties": {
+    "artifact_id": {
+      "type": "string",
+      "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP)-[a-z0-9-]+-[0-9]{3,}$",
+      "description": "Stable forever. Prefix encodes type: VIS vision, PO product_overview, FM feasibility_matrix, AS architecture_spec, SPEC specification, CON contract, TOR trade_off_record, DIS discovery, SPK spike_report, AIP aeom_improvement_proposal."
+    },
+    "artifact_type": {
+      "type": "string",
+      "enum": ["vision", "product_overview", "feasibility_matrix", "architecture_spec", "specification", "contract", "trade_off_record", "discovery", "spike_report", "aeom_improvement_proposal"]
+    },
+    "project": { "type": "string", "minLength": 1 },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "SemVer. Patch: revise cycles. Minor/major: approved change requests."
+    },
+    "state": {
+      "type": "string",
+      "enum": ["draft", "review", "revise", "approved", "frozen", "implemented", "verified", "change_requested", "rejected", "superseded"],
+      "description": "Must match the latest ledger entry for this artifact_id. Never hand-edited."
+    },
+    "risk_tier": {
+      "type": "string",
+      "enum": ["low", "medium", "high"],
+      "description": "Per harness/governance_rules.json. Reasoning engines may raise, never lower."
+    },
+    "depends_on": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP)-[a-z0-9-]+-[0-9]{3,}$" },
+      "description": "Upstream artifact IDs. Targets must be in state frozen/implemented/verified."
+    },
+    "supersedes": {
+      "type": ["string", "null"],
+      "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP)-[a-z0-9-]+-[0-9]{3,}$",
+      "description": "Artifact this one replaces; the referenced artifact must transition to 'superseded' when this one freezes."
+    },
+    "owners": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Named humans accountable for approvals at this artifact's tier. High tier requires >= 1."
+    },
+    "open_questions_remaining": { "type": ["integer", "null"], "minimum": 0 },
+    "evaluation_mode": { "type": "string", "enum": ["full", "technical_only"] },
+    "conflict_between": { "type": "array", "items": { "type": "string" } },
+    "resolution_authority": { "type": "string" },
+    "discovered_during": { "type": "string" },
+    "implementation_paused": { "type": "boolean" },
+    "question": { "type": "string" },
+    "time_box": { "type": "string" },
+    "code_location": { "type": "string" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "risk_tier": { "const": "high" } } },
+      "then": { "properties": { "owners": { "minItems": 1 } } }
+    },
+    {
+      "if": { "properties": { "artifact_type": { "const": "spike_report" } } },
+      "then": { "required": ["question", "time_box"] }
+    },
+    {
+      "if": { "properties": { "artifact_type": { "const": "trade_off_record" } } },
+      "then": { "required": ["conflict_between"] }
+    }
+  ]
+}

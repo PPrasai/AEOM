@@ -1,0 +1,65 @@
+{
+  "$id": "aeom/harness/project_profiles.json",
+  "version": "1.0.0",
+  "description": "Project-scale profiles. AEOM applies ceremony proportional to blast radius: a uniform process gets bypassed on small projects, which is worse than relaxing it. The profile is chosen at init, recorded in <project>/.aeom/project.json, and may be RAISED mid-project but never lowered.",
+
+  "selection": {
+    "criteria": [
+      "blast_radius: who is harmed if this is wrong (self / team / customers / money / regulated data)",
+      "reversibility: can the whole system be rewritten in under a week",
+      "lifespan: throwaway (<3 months) / product / platform",
+      "team: solo / small team / multiple teams"
+    ],
+    "forcing_rules": [
+      "Any HIGH-tier governance criterion inherent to the product (payments, PII at scale, public API as the product, auth as the product) forbids 'lightweight'.",
+      "Multiple teams or platform lifespan forces 'full'.",
+      "If unsure between two profiles, take the heavier one; lowering is forbidden, raising is cheap.",
+      "The reasoning engine may recommend a profile; the human owner selects it."
+    ]
+  },
+
+  "profiles": {
+    "lightweight": {
+      "intended_for": "Solo/throwaway/internal tools with no regulated data and small blast radius.",
+      "overrides": {
+        "routing": {
+          "qa_loop": { "batch_size_max": 3, "max_iterations": 2 },
+          "combined_artifacts": "PRODUCT_OVERVIEW and FEASIBILITY_MATRIX may be completed in one produce pass; ARCHITECTURE_SPEC may be abbreviated (§1–3, §5, §10 mandatory; others N/A-able without review challenge).",
+          "discovery_pass_A2": "optional"
+        },
+        "reviews": {
+          "required_reviewers": ["architecture", "quality"],
+          "conditional_reviewers": "security/performance/ux only when a governance high-tier criterion or PO constraint touches their domain"
+        },
+        "feasibility": {
+          "min_candidates_per_axis": 2,
+          "spikes": "required only for irreversible decisions decided on [A] evidence"
+        },
+        "governance": {
+          "approved_to_frozen_medium": "owner_self_freeze_with_ledger_entry",
+          "high_tier": "UNCHANGED — high-tier rules never relax, in any profile"
+        }
+      },
+      "never_relaxed": ["evidence tagging", "state machine transitions via check_transition", "ledger integrity", "high-tier governance", "no silent patching (Discovery logging)"]
+    },
+
+    "standard": {
+      "intended_for": "Default. Products with real users, single team.",
+      "overrides": {},
+      "note": "Exactly the behavior defined in workflow_routing.json, governance_rules.json, and the templates."
+    },
+
+    "full": {
+      "intended_for": "Platforms, regulated domains, multi-team systems.",
+      "additions": {
+        "reviews": "All six domains review every artifact type they cover; review_calibration (governance_rules.json) sampling doubled (N=4).",
+        "discovery": "Scheduled gap-analysis pass after EVERY produce step, not only routing step A2.",
+        "feasibility": "Every axis decided without [E1] evidence requires either a spike or a written owner risk-acceptance in the ledger.",
+        "metrics": "harness/metrics.json computed at every freeze, not only milestones.",
+        "trade_offs": "All TORs reviewed by the human owner even at medium tier."
+      }
+    }
+  },
+
+  "enforcement": "init_project.py records the profile; the Harness reads <project>/.aeom/project.json at session start and applies the overrides. A profile raise is a ledger-visible event (medium-tier). A profile lower is not a legal operation."
+}

@@ -1,0 +1,37 @@
+# aeom/ — Global Engineering Operating Model Workspace
+
+This workspace is the **master methodology and Harness configuration** for all projects in this organization. It teaches *how engineering is performed*. Individual projects define *what is being engineered*.
+
+Specification: [AEOM.md](AEOM.md) (v1.1, Foundational Draft).
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `AEOM.md` | The Agentic Engineering Operating Model specification. Source of truth for methodology. |
+| `templates/` | Master molds. On project initialization, the Harness copies the relevant templates into `<project>/.aeom/` to be filled out. Never fill out templates in place here. |
+| `schemas/` | Machine-enforceable JSON Schemas: artifact lifecycle state machine, artifact front-matter contract, and per-project state ledger. |
+| `harness/` | Harness configuration: workflow routing, governance rules (reviewers, risk tiers, approval authority, model tiering), project-scale profiles, and health metrics definitions. |
+| `playbooks/` | Operating procedures for each engineering capability (Brainstorm, Produce, Review, Validate, Discover, Spike). |
+| `scripts/` | Deterministic Harness tooling: `init_project`, `lint_frontmatter`, `check_transition`, `report_metrics`, `build_knowledge_index`. See `scripts/README.md`. |
+| `knowledge/` | Generated institutional-knowledge index across all projects (`build_knowledge_index.py`). Consulted during brainstorming/review as [E3] evidence. |
+| `CLAUDE.md` | Harness bootstrap read automatically by agent sessions. Copy it once to the workspace root that contains `aeom/` and your project folders. |
+
+## How a project starts
+
+1. The Harness classifies the initiating input per `harness/workflow_routing.json` (broad Vision Document vs. detailed Project Overview).
+2. Templates are copied into the project's `.aeom/` directory; each copy receives YAML front-matter with a stable artifact ID.
+3. Artifacts progress through the lifecycle defined in `schemas/artifact_state_machine.json`. All state changes are recorded in the project's state ledger (`schemas/state_ledger.schema.json`).
+4. Approvals and conflict resolution follow `harness/governance_rules.json`; ceremony scales with the project profile (`harness/project_profiles.json`).
+
+## Non-negotiable invariants
+
+1. **Knowledge Before Code** — no implementation task starts unless its upstream artifacts are `frozen`.
+2. **Evidence Before Opinion** — every claim in an artifact carries an evidence class; unsupported claims are recorded as assumptions and routed to Discovery or Spike.
+3. **Deterministic Truth Before Reasoning** — where a linter, schema validator, test, or benchmark can decide, no reasoning engine may overrule it.
+4. **Progressive Freezing** — changes to `frozen`+ artifacts occur only via the `change_requested` transition with governance approval. There is no informal path.
+5. **Implementation is user-initiated** — when knowledge is frozen and gates are green, the Harness reports "implementation-ready" and stops. A human starts implementation explicitly (typically on a cost-efficient model; see `harness/governance_rules.json#model_tiering`).
+
+## Evolving this workspace
+
+Changes to anything in `aeom/` are **AEOM Improvement Proposals** (high-risk by governance default) and follow the same lifecycle as any artifact. Project-local discoveries stay in the project; only generalizable lessons are promoted here. Health metrics (`harness/metrics.json`) decide whether the methodology is actually compounding — a regressing metric triggers a proposal.

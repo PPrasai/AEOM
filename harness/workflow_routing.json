@@ -1,0 +1,208 @@
+{
+  "$id": "aeom/harness/workflow_routing.json",
+  "version": "1.1.0",
+  "description": "Harness project-initialization routing. Classifies the initiating input deterministically where possible, then dispatches the matching route. Reasoning engines execute steps; the Harness owns sequencing, gates, and state.",
+
+  "input_classification": {
+    "order": ["deterministic_checks", "reasoning_classification", "fallback"],
+    "deterministic_checks": {
+      "description": "Structural checks run before any reasoning. A document is a 'detailed_project_overview' only if it substantively completes the sections a Product Overview requires.",
+      "detailed_project_overview_criteria": {
+        "required_sections_present": [
+          "problem_statement",
+          "target_users",
+          "core_capabilities",
+          "explicit_non_goals",
+          "constraints",
+          "success_metrics"
+        ],
+        "constraints_section_minimum_dimensions": 5,
+        "max_blocking_open_questions": 0,
+        "forbidden_content": {
+          "rule": "no_premature_stack_commitment",
+          "description": "If the overview hard-codes language/framework/vendor choices without evidence, classify as 'detailed_project_overview_with_unvalidated_stack' - the stack claim is treated as an [A] assumption and routed to technical feasibility evaluation, not accepted."
+        }
+      },
+      "vision_document_criteria": {
+        "description": "Anything articulating intent/outcome but failing the overview criteria.",
+        "signals": ["missing_or_sparse_constraints", "unquantified_success", "capabilities_absent_or_aspirational"]
+      }
+    },
+    "reasoning_classification": {
+      "when": "deterministic checks are indeterminate",
+      "instruction": "Classify strictly by information completeness, not document title or length. Output classification + itemized list of missing overview sections as evidence.",
+      "min_confidence": 0.8
+    },
+    "fallback": {
+      "when": "confidence below min_confidence",
+      "action": "ask_user",
+      "question": "Is this input a broad vision to be explored (Q&A + feasibility study) or a settled overview to be architected directly?"
+    }
+  },
+
+  "routes": {
+    "vision_document": {
+      "description": "Broad vision: resolve ambiguity via Brainstorming Q&A, produce a Feasibility Matrix, gate on its approval before any architecture work.",
+      "steps": [
+        {
+          "id": "V1",
+          "capability": "produce",
+          "action": "instantiate_template",
+          "template": "templates/VISION.md",
+          "detail": "Ingest input verbatim into VISION.md; enumerate all detected ambiguities into its section 4."
+        },
+        {
+          "id": "V2",
+          "capability": "brainstorm",
+          "action": "qa_loop",
+          "playbook": "playbooks/brainstorm.md",
+          "config": {
+            "question_source": "VISION.md section 4 + PRODUCT_OVERVIEW.md section 9",
+            "batch_size_max": 5,
+            "max_iterations": 4,
+            "exit_condition": "blocking_open_questions == 0",
+            "on_max_iterations_reached": "escalate_to_owner_with_unresolved_list"
+          }
+        },
+        {
+          "id": "V3",
+          "capability": "produce",
+          "action": "instantiate_template",
+          "template": "templates/PRODUCT_OVERVIEW.md",
+          "detail": "Draft Product Overview from Vision + Q&A resolutions. Every unresolved non-blocking question carries into its section 9 with an owner."
+        },
+        {
+          "id": "V4",
+          "capability": "review",
+          "reviewers": ["product", "ux"],
+          "gate": "PRODUCT_OVERVIEW reaches state 'approved'"
+        },
+        {
+          "id": "V5",
+          "capability": "produce",
+          "action": "instantiate_template",
+          "template": "templates/FEASIBILITY_MATRIX.md",
+          "config": { "evaluation_mode": "full" },
+          "detail": "Evaluate language, framework, infrastructure per template forcing functions. Commission spikes for any axis decided only by [A] evidence."
+        },
+        {
+          "id": "V6",
+          "capability": "spike",
+          "condition": "FEASIBILITY_MATRIX section 6 lists required spikes",
+          "playbook": "playbooks/spike.md",
+          "template": "templates/SPIKE_REPORT.md"
+        },
+        {
+          "id": "V7",
+          "capability": "review",
+          "reviewers": ["architecture", "security", "performance"],
+          "gate": "FEASIBILITY_MATRIX reaches state 'frozen'"
+        },
+        {
+          "id": "V8",
+          "action": "proceed_to_phase",
+          "phase": "architecture_and_specification"
+        }
+      ]
+    },
+
+    "detailed_project_overview": {
+      "description": "Detailed overview: bypass exploratory Q&A. Validate the overview, run technical-only feasibility (stack is still derived, never assumed), then proceed directly to Architecture and Specification.",
+      "steps": [
+        {
+          "id": "D1",
+          "capability": "produce",
+          "action": "instantiate_template",
+          "template": "templates/PRODUCT_OVERVIEW.md",
+          "detail": "Map provided overview into the master mold without inventing content; gaps become section 9 entries, not fabrications."
+        },
+        {
+          "id": "D2",
+          "capability": "validate",
+          "action": "deterministic_completeness_check",
+          "detail": "Front-matter lint + required-section check. Failure re-routes to 'vision_document' route step V2 (the input was not actually detailed)."
+        },
+        {
+          "id": "D3",
+          "capability": "review",
+          "reviewers": ["product"],
+          "gate": "PRODUCT_OVERVIEW reaches state 'approved'",
+          "detail": "Single-domain confirmation review; no exploratory Q&A."
+        },
+        {
+          "id": "D4",
+          "capability": "brainstorm",
+          "action": "technical_alignment_only",
+          "template": "templates/FEASIBILITY_MATRIX.md",
+          "config": { "evaluation_mode": "technical_only" },
+          "detail": "Stack evaluation is never skipped - the org has no default stack. Scope is strictly language/framework/infrastructure; product questions are out of bounds on this route."
+        },
+        {
+          "id": "D5",
+          "capability": "review",
+          "reviewers": ["architecture", "security", "performance"],
+          "gate": "FEASIBILITY_MATRIX reaches state 'frozen'"
+        },
+        {
+          "id": "D6",
+          "action": "proceed_to_phase",
+          "phase": "architecture_and_specification"
+        }
+      ]
+    }
+  },
+
+  "phases": {
+    "architecture_and_specification": {
+      "entry_condition": "FEASIBILITY_MATRIX state == 'frozen' AND PRODUCT_OVERVIEW state in ['approved','frozen']",
+      "steps": [
+        {
+          "id": "A1",
+          "capability": "produce",
+          "template": "templates/ARCHITECTURE_SPEC.md"
+        },
+        {
+          "id": "A2",
+          "capability": "discover",
+          "playbook": "playbooks/discover.md",
+          "detail": "Gap analysis pass over the draft architecture: missing requirements, hidden assumptions, missing APIs."
+        },
+        {
+          "id": "A3",
+          "capability": "review",
+          "reviewers": ["architecture", "security", "performance", "quality"],
+          "gate": "ARCHITECTURE_SPEC reaches state 'frozen'",
+          "on_reviewer_conflict": {
+            "action": "instantiate_template",
+            "template": "templates/TRADE_OFF_RECORD.md",
+            "resolution_per": "harness/governance_rules.json#trade_off_resolution"
+          }
+        },
+        {
+          "id": "A4",
+          "action": "proceed_to_phase",
+          "phase": "contracts_and_implementation_strategy"
+        }
+      ]
+    },
+    "contracts_and_implementation_strategy": {
+      "entry_condition": "ARCHITECTURE_SPEC state == 'frozen'",
+      "description": "Contracts (OpenAPI, schemas, events) and implementation strategy per ARCHITECTURE_SPEC sections 7-8. Project-specific templates derived at this point.",
+      "exit": "When contracts and implementation strategy are frozen, the Harness STOPS and reports 'implementation-ready' to the user. It does not proceed."
+    },
+    "implementation": {
+      "entry_condition": "EXPLICIT_USER_INITIATION - this phase is never entered autonomously, regardless of how green the gates are. Preconditions the Harness verifies before accepting the user's go: all depends_on artifacts frozen+, contracts machine-validatable, every quality-attribute scenario has an executable check, implementation strategy frozen.",
+      "description": "Realize frozen knowledge as software. Model tiering applies per governance_rules.json#model_tiering: cost-efficient models are permitted here because deterministic gates now carry the correctness burden. Mid-implementation discoveries pause the loop and escalate per playbooks/discover.md.",
+      "note": "Rationale: separating spec-building from implementation is both a governance gate (Knowledge Before Code gets a human checkpoint) and a cost structure (expensive reasoning upstream where ambiguity lives, cheap execution downstream where gates are deterministic)."
+    }
+  },
+
+  "global_rules": [
+    "No step may write to an artifact whose state forbids it per schemas/artifact_state_machine.json.",
+    "Any capability may raise a Discovery at any time (templates/DISCOVERY_LOG.md); a blocking Discovery pauses the affected step until governance triage.",
+    "Deterministic validation always executes before reasoning-based review on the same artifact.",
+    "All state transitions are appended to the project state ledger (schemas/state_ledger.schema.json).",
+    "The active project profile (harness/project_profiles.json, recorded in <project>/.aeom/project.json) modulates reviewer sets, spike thresholds, and discovery cadence - never state-machine, evidence, or high-tier governance rules.",
+    "IMPLEMENTATION IS A SEPARATE, USER-INITIATED STEP. The Harness never begins implementation autonomously; it reports readiness and waits."
+  ]
+}

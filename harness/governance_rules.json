@@ -1,0 +1,210 @@
+{
+  "$id": "aeom/harness/governance_rules.json",
+  "version": "1.1.0",
+  "description": "Governance: specialized reviewer constraints, risk classification, approval authority, and trade-off resolution. Control is proportional to risk; routine engineering stays autonomous.",
+
+  "reviewers": {
+    "common_constraints": [
+      "Reviewers examine artifacts strictly from their own domain; out-of-domain findings are forwarded to the owning reviewer, never ruled on.",
+      "Reviewers never modify engineering knowledge. Outputs are limited to: Issues, Risks, Suggestions, and a Verdict (approve | request_revision | reject | escalate_conflict).",
+      "Every Issue must cite the artifact section and the evidence (or missing evidence) that grounds it. 'I would do it differently' is not an Issue.",
+      "Where deterministic tooling covers the domain, it runs first; reviewers may not contradict a deterministic result, only contextualize it."
+    ],
+    "domains": {
+      "product": {
+        "focus": ["completeness", "business_value", "user_experience_outcomes", "acceptance_criteria"],
+        "reviews_artifact_types": ["vision", "product_overview", "feasibility_matrix", "architecture_spec", "specification"],
+        "deterministic_precursors": ["frontmatter_lint", "required_section_check"]
+      },
+      "architecture": {
+        "focus": ["scalability", "maintainability", "modularity", "dependency_direction", "abstraction_quality"],
+        "reviews_artifact_types": ["feasibility_matrix", "architecture_spec", "specification", "contract", "trade_off_record"],
+        "deterministic_precursors": ["schema_validation", "dependency_rule_check"]
+      },
+      "quality": {
+        "focus": ["correctness", "testability", "regression_risk", "implementation_quality"],
+        "reviews_artifact_types": ["architecture_spec", "specification", "contract", "implementation", "spike_report"],
+        "deterministic_precursors": ["test_suite", "linters", "static_analysis", "coverage_check"]
+      },
+      "security": {
+        "focus": ["authentication", "authorization", "attack_surface", "data_protection"],
+        "reviews_artifact_types": ["feasibility_matrix", "architecture_spec", "specification", "contract", "implementation"],
+        "deterministic_precursors": ["security_scanners", "dependency_audit", "secret_detection"],
+        "note": "Per AEOM: deterministic tooling executes before reasoning, without exception."
+      },
+      "performance": {
+        "focus": ["algorithmic_complexity", "memory", "latency", "indexing", "caching"],
+        "reviews_artifact_types": ["feasibility_matrix", "architecture_spec", "specification", "implementation", "spike_report"],
+        "deterministic_precursors": ["benchmarks", "load_tests"],
+        "note": "Performance verdicts on 'high' tier require [E1] evidence; reasoning alone cannot block or approve."
+      },
+      "ux": {
+        "focus": ["usability", "accessibility", "interaction_consistency"],
+        "reviews_artifact_types": ["product_overview", "specification", "implementation"],
+        "deterministic_precursors": ["accessibility_scanners"]
+      }
+    }
+  },
+
+  "risk_classification": {
+    "description": "Three tiers. Classification is rule-based first; unmatched changes default to 'medium', and any single 'high' signal forces 'high'. Reasoning engines may raise a tier, never lower one.",
+    "tiers": {
+      "low": {
+        "policy": "auto_approve",
+        "criteria": [
+          "documentation_improvements",
+          "generated_tests_no_behavior_change",
+          "logging_and_observability_additions",
+          "internal_database_indexes",
+          "spike_code_within_time_box",
+          "formatting_and_lint_fixes"
+        ],
+        "controls": {
+          "approvals_required": [],
+          "post_hoc": "ledger_entry + weekly_audit_sample"
+        }
+      },
+      "medium": {
+        "policy": "single_domain_approval",
+        "criteria": [
+          "new_internal_service_or_module",
+          "dependency_upgrades_minor_or_patch",
+          "internal_api_changes",
+          "non_breaking_schema_additions",
+          "reversible_data_migrations",
+          "test_infrastructure_changes",
+          "unclassified_changes_default"
+        ],
+        "controls": {
+          "approvals_required": ["most_relevant_domain_reviewer"],
+          "deterministic_gates": ["all_domain_precursors_pass"],
+          "human_required": false
+        }
+      },
+      "high": {
+        "policy": "hard_block",
+        "criteria": [
+          "public_api_changes",
+          "authentication_or_authorization_changes",
+          "architecture_changes",
+          "database_schema_breaking_changes",
+          "irreversible_data_migrations",
+          "dependency_upgrades_major",
+          "cryptography_or_secrets_handling",
+          "data_privacy_or_residency_impact",
+          "stack_selection_and_changes_to_frozen_feasibility_matrix",
+          "aeom_improvement_proposals"
+        ],
+        "controls": {
+          "approvals_required": ["architecture", "all_impacted_domain_reviewers", "named_human_owner"],
+          "deterministic_gates": ["all_domain_precursors_pass"],
+          "human_required": true,
+          "note": "No reasoning engine may approve a high-tier change. Hard block means: work does not proceed, timeout does not release it."
+        }
+      }
+    }
+  },
+
+  "state_transition_authority": {
+    "description": "Who may authorize governed transitions in schemas/artifact_state_machine.json, by artifact risk tier.",
+    "approved_to_frozen": {
+      "low": ["harness_auto_on_green_validation"],
+      "medium": ["most_relevant_domain_reviewer"],
+      "high": ["named_human_owner_plus_architecture_reviewer", "planning_mode_actor_when_autonomous_planning_enabled_and_type_in_scope"]
+    },
+    "change_requested_approval": {
+      "low": ["harness_auto_with_ledger_entry"],
+      "medium": ["most_relevant_domain_reviewer"],
+      "high": ["named_human_owner_plus_all_impacted_reviewers"]
+    },
+    "implemented_to_verified": {
+      "all_tiers": ["deterministic_validation_only"],
+      "note": "Verification is never granted by opinion. If no deterministic check exists, one must be created or the artifact cannot reach 'verified'."
+    }
+  },
+
+  "autonomous_planning": {
+    "enabled": true,
+    "adopted_by": "named_human_owner (Parikshit) — owner policy: this workspace is under active self-improvement, so knowledge-phase evolution does not gate on per-artifact human approval",
+    "scope": ["product_overview", "feasibility_matrix", "architecture_spec", "contract", "specification", "trade_off_record", "spike_report"],
+    "human_gate": "implementation_initiation",
+    "preserved_invariants": [
+      "Implementation remains explicitly user-initiated (workflow_routing.json#phases.implementation).",
+      "Deterministic gates still run and still outrank reasoning.",
+      "Evidence rules hold: an [A]-only claim cannot freeze; commission a Spike.",
+      "Discovery logging is untouched.",
+      "The completed plan is presented for human review before any build."
+    ],
+    "note": "When enabled, a planning-mode actor may authorize approved_to_frozen for in-scope artifact types on the owner's standing authorization; the sole human checkpoint is implementation initiation. Set enabled=false to revert to per-freeze human approval."
+  },
+
+  "trade_off_resolution": {
+    "trigger": "Two or more reviewers issue conflicting recommendations on the same artifact section, or a Produce step escalates a decision with material downsides on all options.",
+    "procedure": [
+      "Harness instantiates templates/TRADE_OFF_RECORD.md with conflict_between set to the disputing domains.",
+      "Each disputing reviewer's position is recorded steel-manned (TOR sections 2-3); reviewers confirm their own wording.",
+      "If both positions rest on [A]-class evidence, resolution authority MUST commission a Spike before deciding.",
+      "Resolution authority decides per tier below; decision, dissent, and revisit condition recorded in TOR section 6.",
+      "Accepted TOR is frozen and indexed as permanent institutional knowledge."
+    ],
+    "resolution_authority_by_tier": {
+      "low": "harness_default_ruleset (prefer reversible option; prefer deterministic verifiability)",
+      "medium": "architecture_reviewer",
+      "high": "named_human_owner"
+    },
+    "tie_breaker_defaults": [
+      "Security concerns outrank performance concerns when evidence quality is equal.",
+      "Reversible options outrank irreversible options at equal expected value.",
+      "The option with deterministic verifiability outranks the one requiring ongoing judgement."
+    ]
+  },
+
+  "discovery_governance": {
+    "blocking_discovery": "Pauses the affected implementation loop immediately; triage within one business day; resume only when the impacted artifact's change_requested cycle completes or governance explicitly accepts the risk in the ledger.",
+    "non_blocking_discovery": "Logged and batched; reviewed at next artifact review of the impacted artifact."
+  },
+
+  "spike_governance": {
+    "commissioning": "Requires a falsifiable question and a time_box in SPIKE_REPORT front-matter; absent either, the Harness refuses to start the spike.",
+    "budget": "Spikes are low-tier while inside their time box. Extending a time box once is medium-tier; twice is high-tier.",
+    "disposal": "Spike code is deleted after report freeze; merging spike code into implementation is a high-tier violation."
+  },
+
+  "review_calibration": {
+    "rationale": "All specialized reviewer personas may run on the same reasoning engine and therefore correlate in their blind spots. Deterministic precursors bound this risk; they do not eliminate it. Calibration keeps humans measuring the review system itself.",
+    "requirements": [
+      "For each project's first 2 high-tier artifacts (4 under the 'full' profile), the human owner samples at least one specialized review per artifact and records agreement/disagreement as an evidence link on the approval ledger entry.",
+      "Review escape rate and post-freeze discovery rate (harness/metrics.json) are examined at every milestone; a regression across two consecutive milestones triggers an AEOM Improvement Proposal targeting the review system.",
+      "Where a second model family is available, run high-tier reviews on both and diff the findings; disagreements are treated as findings themselves."
+    ]
+  },
+
+  "model_tiering": {
+    "principle": "Spend model capability where ambiguity lives. Knowledge-building is ambiguity-heavy and error-amplifying (a wrong frozen artifact corrupts everything downstream). Implementation against frozen artifacts with executable verification is ambiguity-poor: deterministic gates catch most implementation errors cheaply.",
+    "knowledge_phase": {
+      "model_class": "highest_available",
+      "covers": ["brainstorm_qa", "produce (PO/FM/AS/specs/contracts)", "all specialized reviews", "trade_off_steel_manning", "discovery_triage", "spike design and conclusions"]
+    },
+    "implementation_phase": {
+      "model_class": "cost_efficient_permitted",
+      "preconditions": [
+        "all depends_on artifacts state == frozen (or later)",
+        "contracts machine-validatable (OpenAPI/schema checks executable)",
+        "every quality-attribute scenario has an executable verification check",
+        "explicit user initiation of the implementation phase (see workflow_routing.json global rules)"
+      ],
+      "escalation_triggers": [
+        "a Discovery is logged (triage returns to knowledge-phase model class or human)",
+        "a Trade-off Record is opened",
+        "any high-tier change_requested",
+        "the same verification check fails 3 consecutive fix attempts"
+      ]
+    },
+    "never_delegated_below_knowledge_class": ["risk tier classification", "guard attestation for high tier", "freeze approvals", "TOR resolution proposals"]
+  },
+
+  "project_profiles": {
+    "defined_in": "harness/project_profiles.json",
+    "rule": "Profiles relax ceremony (reviewer count, spike thresholds, discovery cadence) proportional to blast radius. They NEVER relax: evidence tagging, state-machine enforcement, ledger integrity, high-tier governance, or Discovery logging."
+  }
+}

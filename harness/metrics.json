@@ -1,0 +1,54 @@
+{
+  "$id": "aeom/harness/metrics.json",
+  "version": "1.0.0",
+  "description": "AEOM claims to be a compounding asset. These metrics test that claim. If they do not improve across projects, the methodology is overhead and needs an AEOM Improvement Proposal, not more discipline. Computed deterministically by scripts/report_metrics.py from ledgers and artifact text.",
+
+  "metrics": {
+    "post_freeze_discovery_rate": {
+      "question": "How often does frozen knowledge turn out to be wrong or incomplete?",
+      "formula": "count(ledger entries: trigger=raise_change_request) / count(artifacts that ever reached state frozen)",
+      "source": "ledger",
+      "healthy_direction": "decreasing across projects",
+      "interpretation": "High rate = freezing happens before uncertainty is actually resolved; freeze gates are theater."
+    },
+    "review_escape_rate": {
+      "question": "How many problems get past the entire review system into verified software?",
+      "formula": "count(change_requested raised on artifacts in state verified) / count(artifacts that reached verified)",
+      "source": "ledger",
+      "healthy_direction": "decreasing",
+      "interpretation": "The single best measure of whether specialized reviews are worth their cost."
+    },
+    "rework_ratio": {
+      "question": "How many review cycles does an artifact need?",
+      "formula": "count(trigger=revision_requested) / count(trigger=submit_for_review, first submissions only)",
+      "source": "ledger",
+      "healthy_direction": "decreasing (producers internalize review standards)"
+    },
+    "time_to_freeze_days": {
+      "question": "How long from creation to agreed knowledge?",
+      "formula": "median(timestamp(first freeze) - timestamp(create)) per artifact",
+      "source": "ledger",
+      "healthy_direction": "context-dependent — watch for monotonic GROWTH, which signals ceremony creep",
+      "interpretation": "Read together with post_freeze_discovery_rate: fast freezing that later unfreezes is worse than slow freezing."
+    },
+    "evidence_quality_share": {
+      "question": "Are decisions grounded in measurement or judgement?",
+      "formula": "count([E1]+[E2] tags) / count(all evidence tags) across artifacts in state frozen or later",
+      "source": "artifact_text",
+      "healthy_direction": "increasing"
+    },
+    "assumption_residue": {
+      "question": "How much untested belief survives freezing?",
+      "formula": "count([A] tags) across artifacts in state frozen or later",
+      "source": "artifact_text",
+      "healthy_direction": "decreasing toward zero"
+    }
+  },
+
+  "cadence": {
+    "standard": "at every milestone and at project close",
+    "full_profile": "at every freeze",
+    "storage": "report written to <project>/.aeom/metrics/<date>.json; cross-project comparison at each new project init"
+  },
+  "action_rule": "Any metric regressing across two consecutive measurement points triggers an AEOM Improvement Proposal (AIP artifact) targeting the mechanism responsible. Metrics exist to change the methodology, not to grade people."
+}

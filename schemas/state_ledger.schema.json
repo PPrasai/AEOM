@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aeom/schemas/state_ledger.schema.json",
+  "title": "AEOM Project State Ledger",
+  "description": "Append-only record of every artifact state transition in a project (lives at <project>/.aeom/ledger.json). The ledger is the queryable source of truth for project-wide state; artifact front-matter must always agree with the latest ledger entry (atomicity invariant in artifact_state_machine.json).",
+  "type": "object",
+  "required": ["project", "ledger_version", "entries"],
+  "properties": {
+    "project": { "type": "string" },
+    "ledger_version": { "type": "string" },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["seq", "timestamp", "artifact_id", "from_state", "to_state", "trigger", "authority", "actor"],
+        "additionalProperties": false,
+        "properties": {
+          "seq": { "type": "integer", "minimum": 1, "description": "Monotonically increasing. Gaps or duplicates fail validation." },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "artifact_id": { "type": "string", "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP)-[a-z0-9-]+-[0-9]{3,}$" },
+          "artifact_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+          "from_state": {
+            "type": ["string", "null"],
+            "enum": ["draft", "review", "revise", "approved", "frozen", "implemented", "verified", "change_requested", "rejected", "superseded", null],
+            "description": "null only for artifact creation."
+          },
+          "to_state": {
+            "type": "string",
+            "enum": ["draft", "review", "revise", "approved", "frozen", "implemented", "verified", "change_requested", "rejected", "superseded"]
+          },
+          "trigger": { "type": "string", "description": "Trigger name from artifact_state_machine.json transitions." },
+          "authority": { "type": "string", "description": "Authority rule satisfied, e.g. 'governance_rules.json#state_transition_authority.approved_to_frozen.high'." },
+          "actor": { "type": "string", "description": "Human name or capability instance that performed the transition." },
+          "evidence_links": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Artifact IDs, test-run URIs, benchmark reports. REQUIRED (non-empty) for triggers: raise_change_request, implementation_complete, verification_passed."
+          },
+          "previous_state_held": {
+            "type": ["string", "null"],
+            "description": "For change_denied: the state to restore (frozen | implemented | verified)."
+          },
+          "rationale": { "type": "string", "description": "Required for reject, abandon, change_denied." },
+          "downstream_flagged": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Dependent artifact IDs re-gated by this transition (required for change_approved)."
+          }
+        }
+      }
+    }
+  }
+}

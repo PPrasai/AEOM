@@ -1,0 +1,165 @@
+{
+  "$id": "aeom/schemas/artifact_state_machine.json",
+  "version": "1.0.0",
+  "description": "Progressive Freezing lifecycle for all engineering artifacts. Core path per AEOM v1.1: draft → review → revise → approved → frozen → implemented → verified. Remediation extension: change_requested (governed unfreeze), rejected and superseded (terminals) — without these, change after freeze has no mechanism and dead artifacts masquerade as knowledge.",
+
+  "applies_to": "Every artifact carrying front-matter per schemas/artifact_frontmatter.schema.json. State lives in front-matter 'state' and is mirrored in the project ledger; the Harness rejects any edit that changes state outside a defined transition.",
+
+  "states": {
+    "draft": {
+      "phase": "core",
+      "description": "Under active production. Content may change freely.",
+      "content_mutable": true
+    },
+    "review": {
+      "phase": "core",
+      "description": "Under specialized review. Content frozen except Review Log appendix; reviewers never modify content.",
+      "content_mutable": false,
+      "mutable_sections": ["review_log"]
+    },
+    "revise": {
+      "phase": "core",
+      "description": "Producer addressing review issues. Each edit must reference the Issue ID it resolves.",
+      "content_mutable": true
+    },
+    "approved": {
+      "phase": "core",
+      "description": "All required reviewers approved; awaiting freeze authority. Content immutable.",
+      "content_mutable": false
+    },
+    "frozen": {
+      "phase": "core",
+      "description": "Agreed engineering knowledge. Downstream work may depend on it. Changes only via change_requested.",
+      "content_mutable": false
+    },
+    "implemented": {
+      "phase": "core",
+      "description": "Realized in software; implementation evidence linked in ledger.",
+      "content_mutable": false
+    },
+    "verified": {
+      "phase": "core",
+      "description": "Deterministic validation confirms implementation matches the artifact.",
+      "content_mutable": false
+    },
+    "change_requested": {
+      "phase": "remediation",
+      "description": "Governed unfreeze pending. Artifact remains authoritative at its current version until the change is approved.",
+      "content_mutable": false,
+      "entry_requirements": ["linked Discovery, Trade-off Record, or written rationale as evidence"]
+    },
+    "rejected": {
+      "phase": "terminal",
+      "description": "Fundamentally unsound; will not proceed. Retained for institutional knowledge, never deleted.",
+      "content_mutable": false,
+      "terminal": true
+    },
+    "superseded": {
+      "phase": "terminal",
+      "description": "Replaced by a newer artifact version. Front-matter of successor cites this ID in 'supersedes'.",
+      "content_mutable": false,
+      "terminal": true,
+      "entry_requirements": ["successor artifact_id recorded in ledger entry"]
+    }
+  },
+
+  "initial_state": "draft",
+
+  "transitions": [
+    {
+      "from": "draft", "to": "review", "trigger": "submit_for_review",
+      "guards": ["frontmatter_valid", "required_sections_present", "no_untagged_claims", "blocking_open_questions == 0 OR each has owner+resolution_path"],
+      "authority": "harness_auto_on_guards_green"
+    },
+    {
+      "from": "review", "to": "revise", "trigger": "revision_requested",
+      "guards": ["at_least_one_issue_with_artifact_section_citation"],
+      "authority": "any_required_reviewer"
+    },
+    {
+      "from": "review", "to": "approved", "trigger": "all_reviews_approve",
+      "guards": ["all_required_reviewers_for_artifact_type_and_tier_approved", "all_deterministic_precursors_passed", "no_unresolved_trade_off_records"],
+      "authority": "harness_auto_on_guards_green"
+    },
+    {
+      "from": "review", "to": "rejected", "trigger": "reject",
+      "guards": ["written_rationale_recorded"],
+      "authority": "per governance_rules.json state_transition_authority (tier of artifact)"
+    },
+    {
+      "from": "revise", "to": "review", "trigger": "resubmit",
+      "guards": ["every_open_issue_addressed_or_disputed", "frontmatter_version_patch_incremented"],
+      "authority": "harness_auto_on_guards_green"
+    },
+    {
+      "from": "approved", "to": "frozen", "trigger": "freeze",
+      "guards": ["freeze_authority_signoff_per_tier"],
+      "authority": "governance_rules.json#state_transition_authority.approved_to_frozen",
+      "effects": ["artifact indexed as citable institutional knowledge", "downstream artifacts may declare depends_on"]
+    },
+    {
+      "from": "frozen", "to": "implemented", "trigger": "implementation_complete",
+      "guards": ["implementation_evidence_linked_in_ledger", "no_open_blocking_discoveries_against_artifact"],
+      "authority": "harness_auto_on_guards_green"
+    },
+    {
+      "from": "implemented", "to": "verified", "trigger": "verification_passed",
+      "guards": ["all_deterministic_checks_named_in_artifact_pass", "verification_evidence_linked_in_ledger"],
+      "authority": "deterministic_validation_only",
+      "note": "Opinion cannot grant 'verified'. Per governance: if no deterministic check exists, create one or the artifact stays 'implemented'."
+    },
+
+    {
+      "from": "frozen", "to": "change_requested", "trigger": "raise_change_request",
+      "guards": ["evidence_artifact_linked (discovery|trade_off_record|rationale)"],
+      "authority": "any_capability_may_raise"
+    },
+    {
+      "from": "implemented", "to": "change_requested", "trigger": "raise_change_request",
+      "guards": ["evidence_artifact_linked (discovery|trade_off_record|rationale)"],
+      "authority": "any_capability_may_raise"
+    },
+    {
+      "from": "verified", "to": "change_requested", "trigger": "raise_change_request",
+      "guards": ["evidence_artifact_linked (discovery|trade_off_record|rationale)"],
+      "authority": "any_capability_may_raise"
+    },
+    {
+      "from": "change_requested", "to": "revise", "trigger": "change_approved",
+      "guards": ["approval_per_tier_recorded", "frontmatter_version_minor_or_major_incremented", "impacted_downstream_artifacts_flagged_in_ledger"],
+      "authority": "governance_rules.json#state_transition_authority.change_requested_approval",
+      "effects": ["artifact re-enters lifecycle; downstream dependents notified and re-gated"]
+    },
+    {
+      "from": "change_requested", "to": "frozen", "trigger": "change_denied",
+      "guards": ["denial_rationale_recorded_in_ledger"],
+      "authority": "governance_rules.json#state_transition_authority.change_requested_approval",
+      "note": "Return-to-previous-state: ledger records the state held before the change request and restores it (frozen, implemented, or verified)."
+    },
+
+    {
+      "from": "frozen", "to": "superseded", "trigger": "supersede",
+      "guards": ["successor_artifact_frozen", "successor_cites_this_artifact_in_supersedes"],
+      "authority": "governance_rules.json#state_transition_authority.approved_to_frozen"
+    },
+    {
+      "from": "verified", "to": "superseded", "trigger": "supersede",
+      "guards": ["successor_artifact_frozen", "successor_cites_this_artifact_in_supersedes"],
+      "authority": "governance_rules.json#state_transition_authority.approved_to_frozen"
+    },
+    {
+      "from": "draft", "to": "rejected", "trigger": "abandon",
+      "guards": ["written_rationale_recorded"],
+      "authority": "artifact_owner"
+    }
+  ],
+
+  "invariants": [
+    "No transition not listed above is legal. In particular there is NO direct frozen→revise, approved→draft, or any edit path that bypasses change_requested after freeze.",
+    "A state change and its ledger entry are atomic: front-matter state without a matching ledger entry fails validation.",
+    "An artifact may not enter 'review' while any artifact it depends_on is in 'change_requested'.",
+    "Downstream artifacts may only declare depends_on targets in state 'frozen', 'implemented', or 'verified'.",
+    "Implementation tasks may only start against artifacts in state 'frozen' or later (Knowledge Before Code).",
+    "Version discipline: patch bump on revise cycles, minor/major bump on approved change requests, never any bump on terminal transitions."
+  ]
+}
