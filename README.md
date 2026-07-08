@@ -17,9 +17,11 @@ aeom_workspace/
 
 ### Using the Skills
 
-The `.claude/skills` directory contains specialized skills that allow the AI agent to drive AEOM methodologies. To use them:
-- Ask the agent to activate a specific skill (e.g., `/start-project` to autonomously take a project from a vision document to a buildable plan, or `/start-implementation` to build a planned project).
-- The agent will read the corresponding `SKILL.md` from `.claude/skills/` and execute the steps against the target project in the workspace.
+The `aeom/skills` directory contains specialized skills that allow the AI agent to drive AEOM methodologies. To use them in your own workspace:
+
+1. Copy the contents of the `aeom/skills` folder to `.claude/skills` at the root of your workspace (e.g., `aeom_workspace/.claude/skills`).
+2. Ask the agent to activate a specific skill (e.g., `/start-project` to autonomously take a project from a vision document to a buildable plan, or `/start-implementation` to build a planned project).
+3. The agent will read the corresponding `SKILL.md` from your workspace's `.claude/skills/` directory and execute the steps against the target project.
 
 ## Layout
 
