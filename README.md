@@ -4,6 +4,23 @@ This workspace is the **master methodology and Harness configuration** for all p
 
 Specification: [AEOM.md](AEOM.md) (v1.1, Foundational Draft).
 
+## Workspace Organization
+
+This repository (`aeom`) acts as the core of a larger workspace structure. The typical workspace layout looks like this:
+
+```text
+aeom_workspace/
+├── aeom/               # The core AEOM framework, methodology, and configuration (this repository)
+├── [project-name]/     # Your actual engineered projects (e.g., gov-graph, opengov-atlas)
+└── .claude/skills/     # Custom AI skills and playbooks for executing AEOM tasks
+```
+
+### Using the Skills
+
+The `.claude/skills` directory contains specialized skills that allow the AI agent to drive AEOM methodologies. To use them:
+- Ask the agent to activate a specific skill (e.g., `/start-project` to autonomously take a project from a vision document to a buildable plan, or `/start-implementation` to build a planned project).
+- The agent will read the corresponding `SKILL.md` from `.claude/skills/` and execute the steps against the target project in the workspace.
+
 ## Layout
 
 | Path | Purpose |
