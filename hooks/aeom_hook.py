@@ -29,6 +29,11 @@ build_gate --stage <build.json#stop_stage> is red. After 3 consecutive blocks th
 is allowed, the red result is written to evidence, and escalation is announced
 (governance_rules.json#model_tiering: 3 failed attempts -> escalate).
 
+Session binding (AIP-aeom-core-009) — the build belongs to the Claude session that runs
+`build_session.py start|status|end` or `build_gate.py` for it (.aeom/build_owner.json). Another session in
+the same workspace (a planner) is not held to that build's Stop gate or post-edit fast checks. The locks
+in rule 6 still apply to every session.
+
 Failure policy: hook errors FAIL OPEN (exit 0, logged to <workspace>/.claude/aeom-hook-errors.log)
 so a broken hook never bricks a session; the same rules are re-checked by check_transition.py,
 acceptance.py and build_gate.py, which do not depend on hooks.
@@ -52,6 +57,10 @@ IMMUTABLE = {"frozen", "implemented", "verified", "superseded", "rejected"}
 SEALABLE = {"draft", "revise"}
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 MAX_STOP_BLOCKS = 3
+OWNER_FILE = "build_owner.json"   # AIP-aeom-core-009: the Claude session that drives the build
+BIND_CMD = re.compile(r"build_session\.py\b[^;&|\n]*\b(start|status|end)\b|build_gate\.py\b")
+READINESS_CMD = re.compile(r"build_session\.py\b[^;&|\n]*\breadiness\b")
+PROJECT_ARG = re.compile(r"""--project[ =]+("([^"]+)"|'([^']+)'|([^\s;&|]+))""")
 HARNESS_SCRIPTS = re.compile(r"(check_transition|init_project|init_aeom_ledger|acceptance|build_session|"
                              r"build_gate|retrofit_project|report_metrics|build_knowledge_index|"
                              r"lint_frontmatter|check_fixtures|install_workspace)\.py")
@@ -194,7 +203,7 @@ def pre(event: dict) -> None:
         return deny("ledger.json is written only by check_transition.py / init tooling. "
                     "Move state with `python aeom/scripts/check_transition.py --artifact … --trigger …`.")
     # 5. harness-written evidence
-    if ".aeom" in parts and (name in {"acceptance_log.jsonl", "build_session.json"}
+    if ".aeom" in parts and (name in {"acceptance_log.jsonl", "build_session.json", OWNER_FILE}
                              or (name.startswith("gate-") and name.endswith(".json"))):
         return deny(f"{name} is written only by the harness scripts (acceptance.py / build_gate.py / "
                     f"build_session.py). Evidence cannot be hand-authored.")
@@ -248,8 +257,44 @@ def pre(event: dict) -> None:
                         f"If the test is wrong, log a Discovery.")
 
 
+def bind_owner(event: dict, cmd: str) -> None:
+    """Tie a project's build to the Claude session that drives it (AIP-aeom-core-009), so a planning session working
+    in the same workspace at the same time is not held to the build's Stop gate or its post-edit checks. The session
+    that runs `build_session.py start|status|end` or `build_gate.py` for a project becomes its owner (re-binding
+    after a /clear or a resumed session); `build_session.py readiness` never binds."""
+    sid = event.get("session_id")
+    if not sid or not BIND_CMD.search(cmd) or READINESS_CMD.search(cmd):
+        return
+    m = PROJECT_ARG.search(cmd)
+    if not m:
+        return
+    p = Path(m.group(2) or m.group(3) or m.group(4))
+    if not p.is_absolute():
+        p = Path(event.get("cwd") or ".") / p
+    proj = find_project(p) if p.exists() else None
+    if proj:
+        (proj / ".aeom" / OWNER_FILE).write_text(json.dumps(
+            {"session_id": sid, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+             "cmd": cmd[:200]}, indent=2), encoding="utf-8")
+
+
+def owned_elsewhere(proj: Path, event: dict) -> bool:
+    """True when the project's build belongs to another Claude session (see bind_owner). Without a session id in
+    the event or an owner on file, the build applies to every session, as before AIP-009."""
+    sid = event.get("session_id")
+    if not sid:
+        return False
+    try:
+        owner = load_json(proj / ".aeom" / OWNER_FILE).get("session_id")
+    except Exception:
+        return False
+    return bool(owner) and owner != sid
+
+
 def pre_bash(event: dict) -> None:
     cmd = (event.get("tool_input") or {}).get("command", "")
+    if cmd:
+        bind_owner(event, cmd)
     if not cmd or HARNESS_SCRIPTS.search(cmd):
         return
     if "ledger.json" in cmd and WRITE_OPS.search(cmd):
@@ -279,7 +324,7 @@ def post(event: dict) -> None:
                             "reason": f"AEOM: front-matter lint failed for {aid} — fix before continuing:\n{txt[-2000:]}"})
         return
     proj = find_project(path)
-    if not proj or not session(proj):
+    if not proj or not session(proj) or owned_elsewhere(proj, event):
         return
     cfg = build_cfg(proj)
     if cfg.get("post_edit_checks", "fast") != "fast":
@@ -311,6 +356,8 @@ def active_projects(event: dict) -> list[Path]:
 
 def stop(event: dict) -> None:
     for proj in active_projects(event):
+        if owned_elsewhere(proj, event):       # a planning session beside the build is not held to its gate
+            continue
         sp = proj / ".aeom" / "build_session.json"
         sess = load_json(sp)
         stage = build_cfg(proj).get("stop_stage", "full")

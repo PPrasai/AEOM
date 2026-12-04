@@ -334,6 +334,23 @@ def main() -> int:
         r = hook("stop", dict(stop_ev, cwd=str(ws)))
         check("hook.stop finds the active session when the session runs at the workspace root",
               r.get("decision") == "block", json.dumps(r)[:200])
+        # AIP-aeom-core-009: the build belongs to the session that drives it; a planner beside it is not gated
+        bev = lambda sid, c: {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(ws), "session_id": sid,
+                              "tool_input": {"command": c}}
+        hook("pre", bev("S-build", f'python aeom/scripts/build_session.py status --project "{proj}"'))
+        own = json.loads((a / "build_owner.json").read_text()).get("session_id") if (a / "build_owner.json").exists() else None
+        hook("pre", bev("S-plan", f'python aeom/scripts/build_session.py readiness --project "{proj}"'))
+        own2 = json.loads((a / "build_owner.json").read_text()).get("session_id") if (a / "build_owner.json").exists() else None
+        check("AIP-009: build_session status binds the build to its session; readiness from another session does not",
+              own == "S-build" and own2 == "S-build", f"{own} {own2}")
+        r_plan = hook("stop", dict(stop_ev, cwd=str(ws), session_id="S-plan"))
+        r_build = hook("stop", dict(stop_ev, cwd=str(ws), session_id="S-build"))
+        check("AIP-009: a red build does not block another session's stop, and still blocks its own",
+              r_plan == {} and r_build.get("decision") == "block", f"{r_plan} {json.dumps(r_build)[:200]}")
+        check("AIP-009: the rule-6 locks still apply to the other session (aeom/ edit denied)",
+              denied(hook("pre", dict(ev("Edit", AEOM / "AEOM.md", old_string="a", new_string="b"), session_id="S-plan"))))
+        check("AIP-009: build_owner.json is harness-written (hand edit denied)",
+              denied(hook("pre", ev("Write", a / "build_owner.json", content="{}"))))
         (proj / "BROKEN").unlink()
         hook("stop", stop_ev)
 
