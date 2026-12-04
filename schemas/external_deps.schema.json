@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aeom/schemas/external_deps.schema.json",
+  "title": "AEOM external reality manifest (<project>/.aeom/external_deps.json)",
+  "description": "AIP-aeom-core-008. Every external service the product talks to, every endpoint used, and the REAL captured response that proves its shape. Born from gov-graph, where 8 of 15 build-time discoveries were guessed endpoint paths, guessed fields, undocumented auth/rate-limit walls, or data that had moved (DIS-gov-graph-003/004/005/007/010/012/013/014). Checked by check_fixtures.py.",
+  "type": "object",
+  "required": ["services"],
+  "additionalProperties": false,
+  "properties": {
+    "none_reason": {"type": "string", "minLength": 10, "description": "Required when services is empty: say why the product has no external dependencies. Silence is not accepted."},
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["service", "base_url", "auth", "docs", "endpoints"],
+        "additionalProperties": false,
+        "properties": {
+          "service": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$"},
+          "base_url": {"type": "string"},
+          "auth": {"type": "string", "description": "none | api_key | oauth | … plus where the credential comes from. Never the secret itself."},
+          "docs": {"type": "string", "description": "Vendor documentation URL the shapes were checked against (AIP-aeom-core-004)."},
+          "limits": {"type": "string", "description": "Known rate limits / plan tiers, with evidence tag. Unknown ⇒ write 'unknown [A]' and add an error_state acceptance item for 429/403."},
+          "endpoints": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "method", "path", "fixture", "schema"],
+              "additionalProperties": false,
+              "properties": {
+                "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$"},
+                "method": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "RPC", "WS"]},
+                "path": {"type": "string"},
+                "fixture": {"type": "string", "description": "Path (relative to project folder) of the captured REAL response."},
+                "error_fixtures": {"type": "array", "items": {"type": "string"}, "description": "Captured real error responses (401/403/404/429…) the client must handle visibly."},
+                "schema": {"type": "string", "description": "Where the runtime schema that parses this response lives, e.g. 'src/adapters/subscan/schemas.ts#ReferendaList'. Responses are parsed, never cast."},
+                "synthetic_waiver": {"type": "string", "pattern": "^DIS-[a-z0-9-]+-[0-9]{3,}$", "description": "Only when a real capture is impossible: the frozen Discovery that records why. The endpoint then carries [A] risk into the build and needs a live check before 'done'."}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

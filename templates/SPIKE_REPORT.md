@@ -47,7 +47,7 @@ Environment, dataset, load profile, versions — enough for a future project to 
 | Field | Value |
 |---|---|
 | Evidence consumed by (artifact ID §) | |
-| Spike code deleted on (date) | |
+| Spike code deletion | Recorded post-freeze as a `spike_code_deleted` ledger event (AIP-aeom-core-005) — never by editing this report. Run `check_transition.py --trigger spike_code_deleted` after deleting the code_location contents. |
 
 ## 6. Review Log
 

@@ -1,0 +1,35 @@
+{
+  "suite_version": "1.0.0",
+  "project": "",
+  "acc_artifact": "ACC-x-001",
+  "base_url": "http://localhost:5173",
+  "deferred_capabilities": [],
+  "items": [
+    {
+      "id": "AC-001",
+      "capability": "CAP-001",
+      "category": "functional",
+      "title": "Example: user sees their list after signing in",
+      "given": "WHILE a signed-in user has 3 saved records",
+      "when": "WHEN they open the Records screen",
+      "then": "THE SYSTEM SHALL list all 3 records, newest first, with no console errors",
+      "steps": ["Sign in as seed user A", "Open /records", "Count rows and read their order"],
+      "verify_by": "evaluator_browser",
+      "priority": "must",
+      "trace": ["PO §4 CAP-001"]
+    },
+    {
+      "id": "AC-002",
+      "capability": "CAP-001",
+      "category": "error_state",
+      "title": "Example: upstream failure is visible, not a blank screen",
+      "given": "WHILE the upstream records service returns HTTP 429",
+      "when": "WHEN the user opens the Records screen",
+      "then": "THE SYSTEM SHALL show a retryable error message naming the problem, and SHALL NOT show an empty list",
+      "steps": ["Force 429 via the recorded error fixture or route interception", "Open /records", "Read the visible state"],
+      "verify_by": "evaluator_browser",
+      "priority": "must"
+    }
+  ],
+  "status": {}
+}

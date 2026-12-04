@@ -70,10 +70,34 @@ spikes) still run — those are automatic quality gates, not approvals.
    Matrix → Architecture (with a Discovery gap-analysis pass) → Contracts +
    Implementation Strategy. Ensure every quality-attribute scenario has an
    executable verification check.
+5b. **Build-loop artifacts (AIP-aeom-core-007/008), contracts phase steps C2–C5
+   in `workflow_routing.json`:**
+   - **Real fixtures.** For every external endpoint a contract uses, capture a
+     REAL response (`python3 aeom/scripts/check_fixtures.py capture …`, or a
+     spike script for RPC/WS) into `fixtures/external/`, declared in
+     `.aeom/external_deps.json` (`templates/external_deps.json`), including
+     error responses (401/403/429). No reconstructed fixtures. Gate:
+     `check_fixtures.py validate` green.
+   - **Acceptance suite.** `python3 aeom/scripts/acceptance.py init --project
+     <dir>`, then replace every placeholder following
+     `templates/ACCEPTANCE_SUITE.md`: functional, ui_state, error_state and
+     empty_state items, interaction side-effects, `requires_live` items for
+     each external service, and property items for contract invariants.
+     `acceptance.py validate` → `seal` → review (product, quality, ux) →
+     freeze via `check_transition.py`.
+   - **Build binding.** `.aeom/build.json` (`templates/build.json`): init
+     script, smoke, fast/full/contract/property/mutation/live checks, locked
+     paths, stack packs from `aeom/knowledge/gotchas/`. No TODOs. Slice 0 in
+     the specification is the walking skeleton; each slice lists its
+     acceptance item ids.
+   - **Readiness.** `python3 aeom/scripts/build_session.py readiness --project
+     <dir>` must be green before declaring the project implementation-ready.
 6. **Present the plan and stop.** Write `<project>/.aeom/PLAN.md` and show it:
    problem & product in plain language; chosen stack with rationale and rejected
    options; architecture and key trade-offs; contracts + build sequence; open
-   risks and residual assumptions; and the exact `/start-implementation` prompt
+   risks and residual assumptions; the acceptance suite summary (items per
+   capability, live items, deferred capabilities); the readiness output; and
+   the exact `/start-implementation` prompt
    to launch the build. Then stop. State that the project is
    **implementation-ready** and hand back.
 

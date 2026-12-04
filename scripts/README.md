@@ -13,7 +13,17 @@ Each tool is deterministic: same inputs → same verdict, exit code 0/1, `--json
 | `init_project.py "<Name>" --route vision|overview [--profile lightweight|standard|full] [--owner <name>] [--workspace <dir>]` | Scaffold `<workspace>/<project>/` with `src/` and `.aeom/` (ledger, `project.json` with route+profile, first artifact instantiated from the matching mold), then print the routing steps to follow. Default workspace: sibling of `aeom/`. |
 | `report_metrics.py [--workspace <dir>] [--project <slug>] [--save]` | Compute the health metrics defined in `harness/metrics.json` from ledgers + artifact evidence tags. `--save` writes to `<project>/.aeom/metrics/<date>.json`. |
 | `build_knowledge_index.py [--workspace <dir>]` | Index all settled artifacts (frozen/implemented/verified/superseded/rejected) across projects into `aeom/knowledge/index.json` + `INDEX.md`, so institutional knowledge is findable rather than write-only. |
+| `acceptance.py init|validate|seal|mark|status|stale --project <dir>` | The acceptance suite (AIP-007): scaffold from the PO, validate coverage/placeholders/hash, seal before review, record evaluator verdicts with evidence and the git commit, report status, list PASSes made stale by a later change to their slice's files (`--stage done` is red while any exist). |
+| `build_gate.py --project <dir> --stage fast|full|capability|done` | Run the checks bound in `.aeom/build.json` cumulatively, plus acceptance and fixtures at the later stages; writes `.aeom/evidence/gate-*.json`. Required evidence for `implementation_complete`/`verification_passed` on a specification. |
+| `build_session.py readiness|start|end|status --project <dir>` | Implementation readiness gate; session start (init, smoke, orientation, activates hook locks) and end (progress note; refuses a red gate without `--red-ack`). |
+| `check_fixtures.py validate|capture --project <dir>` | External reality manifest (AIP-008): refuse missing/reconstructed fixtures and missing runtime schemas; `capture` records a real HTTP response with provenance. |
+| `retrofit_project.py --project <dir> | --all [--dry-run]` | Add build.json, external_deps.json, a draft ACC and progress.md to a project planned before AIP-007, without touching existing artifacts; lists remaining knowledge work. |
+| `install_workspace.py [--workspace <dir>] [--dry-run]` | Install live pointer skills, the `@aeom/CLAUDE.md` import and the enforcement hooks (AIP-006). Idempotent. |
 | `aeom_lib.py` | Shared helpers (front-matter parsing, surgical scalar edits preserving comments, ledger lookup, semver bumps). Not a CLI. |
+
+## Self-test
+
+`python aeom/tests/test_build_loop.py` (add `AEOM_TEST_NETWORK=1` for a real capture) builds a throwaway project and exercises every rule above through the real scripts and the real hook launcher.
 
 ## Planned
 

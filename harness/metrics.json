@@ -1,8 +1,7 @@
 {
   "$id": "aeom/harness/metrics.json",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "AEOM claims to be a compounding asset. These metrics test that claim. If they do not improve across projects, the methodology is overhead and needs an AEOM Improvement Proposal, not more discipline. Computed deterministically by scripts/report_metrics.py from ledgers and artifact text.",
-
   "metrics": {
     "post_freeze_discovery_rate": {
       "question": "How often does frozen knowledge turn out to be wrong or incomplete?",
@@ -42,13 +41,53 @@
       "formula": "count([A] tags) across artifacts in state frozen or later",
       "source": "artifact_text",
       "healthy_direction": "decreasing toward zero"
+    },
+    "evaluator_first_pass_rate": {
+      "question": "How often does a capability work the first time an independent evaluator uses it?",
+      "formula": "share of acceptance items whose FIRST recorded verdict (acceptance_log.jsonl) is pass",
+      "source": "evidence",
+      "healthy_direction": "increasing — the generator internalizes the acceptance bar",
+      "adopted_by": "AIP-aeom-core-007"
+    },
+    "acceptance_must_passing_share": {
+      "question": "How much of the definition of done is met right now?",
+      "formula": "must items passing / must items",
+      "source": "acceptance.json",
+      "healthy_direction": "1.0 at release",
+      "adopted_by": "AIP-aeom-core-007"
+    },
+    "escaped_defects": {
+      "question": "How many defects got past the whole build loop to the owner or production?",
+      "formula": "count(discoveries with found_by in {owner, production})",
+      "source": "artifact front-matter",
+      "healthy_direction": "decreasing toward zero — THE first-shot metric",
+      "interpretation": "Each escaped defect should also produce a new acceptance item class or gotcha line; if it does not, the loop did not learn.",
+      "adopted_by": "AIP-aeom-core-007"
+    },
+    "stop_gate_escalations": {
+      "question": "How often does the build agent get stuck on a red gate?",
+      "formula": "count(.aeom/evidence/stop-gate-red-*.json)",
+      "source": "evidence",
+      "healthy_direction": "decreasing",
+      "adopted_by": "AIP-aeom-core-007"
+    },
+    "discovery_root_causes": {
+      "question": "Where does missing knowledge come from?",
+      "formula": "histogram of discovery front-matter root_cause",
+      "source": "artifact front-matter",
+      "healthy_direction": "the dominant class shrinks project over project",
+      "interpretation": "The dominant class names the mechanism to strengthen next (gov-graph: external_api_reality -> AIP-008).",
+      "adopted_by": "AIP-aeom-core-007"
     }
   },
-
   "cadence": {
     "standard": "at every milestone and at project close",
     "full_profile": "at every freeze",
     "storage": "report written to <project>/.aeom/metrics/<date>.json; cross-project comparison at each new project init"
   },
-  "action_rule": "Any metric regressing across two consecutive measurement points triggers an AEOM Improvement Proposal (AIP artifact) targeting the mechanism responsible. Metrics exist to change the methodology, not to grade people."
+  "action_rule": "Any metric regressing across two consecutive measurement points triggers an AEOM Improvement Proposal (AIP artifact) targeting the mechanism responsible. Metrics exist to change the methodology, not to grade people.",
+  "harness_ablation": {
+    "adopted_by": "AIP-aeom-core-007",
+    "rule": "Every harness component encodes an assumption about what the model cannot do alone, and those assumptions go stale as models improve [E2: Anthropic, 2026]. At most once per model generation, run one project with ONE component removed (never several at once) and compare escaped_defects and evaluator_first_pass_rate. A component whose removal changes nothing is a candidate for an AIP that removes it; one whose removal hurts stays."
+  }
 }

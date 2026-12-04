@@ -1,0 +1,13 @@
+# Python bytecode
+__pycache__/
+*.pyc
+# Local Claude Code settings and backups
+.claude/settings.local.json
+*.bak
+*.bak-*
+# Generated per workspace from every project's ledger (lists private project
+# artifacts): regenerate with scripts/build_knowledge_index.py, never publish
+knowledge/INDEX.md
+knowledge/index.json
+# Generated metrics snapshots (report_metrics.py --save)
+.aeom/metrics/

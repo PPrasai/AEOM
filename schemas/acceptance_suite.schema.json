@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aeom/schemas/acceptance_suite.schema.json",
+  "title": "AEOM Acceptance Suite data file (acceptance.json)",
+  "description": "AIP-aeom-core-007. The machine-readable 'definition of done' for a product: every user-observable behaviour the build must exhibit, written before code, frozen with its ACC artifact, and executed by an independent evaluator. Everything except `status` is the SPEC part: it is hashed (acceptance.py seal) into the ACC artifact's suite_hash and may not change while the ACC is frozen. `status` is mutated ONLY by `acceptance.py mark`.",
+  "type": "object",
+  "required": ["suite_version", "project", "acc_artifact", "items", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "suite_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "project": {"type": "string", "minLength": 1},
+    "acc_artifact": {"type": "string", "pattern": "^ACC-[a-z0-9-]+-[0-9]{3,}$"},
+    "base_url": {"type": "string", "description": "Where the evaluator reaches the running app (dev server started by build.json#init)."},
+    "deferred_capabilities": {
+      "type": "array",
+      "description": "PO capabilities deliberately not covered in this suite. Explicit, reasoned, reviewable — never silent.",
+      "items": {
+        "type": "object",
+        "required": ["id", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^CAP-[0-9]{2,}$"},
+          "reason": {"type": "string", "minLength": 10}
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "capability", "category", "title", "when", "then", "steps", "verify_by", "priority"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^AC-[0-9]{3,}$"},
+          "capability": {"type": "string", "pattern": "^CAP-[0-9]{2,}$"},
+          "category": {
+            "enum": ["functional", "ui_state", "error_state", "empty_state", "external_api", "accessibility", "performance", "security", "visual"],
+            "description": "error_state/empty_state items exist so silent failure (DIS-gov-graph-006/013) is a tested behaviour, not a hope."
+          },
+          "title": {"type": "string", "minLength": 5},
+          "given": {"type": "string", "description": "Precondition (EARS: WHILE/WHERE …)."},
+          "when": {"type": "string", "minLength": 3, "description": "Trigger (EARS: WHEN …)."},
+          "then": {"type": "string", "minLength": 3, "description": "Observable outcome (EARS: THE SYSTEM SHALL …). Must be checkable by a user or a tool, never by reading code."},
+          "steps": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 3}},
+          "verify_by": {"enum": ["evaluator_browser", "e2e_test", "property_test", "contract_test", "api_check", "live_check", "measurement"]},
+          "check": {"type": "string", "description": "Test id, file::name, or command that executes this item when verify_by is not evaluator_browser."},
+          "priority": {"enum": ["must", "should"]},
+          "requires_live": {"type": "boolean", "description": "true ⇒ must pass at least once against the REAL external service, not mocks (AIP-aeom-core-008)."},
+          "property": {"type": "string", "description": "For verify_by=property_test: the universally-quantified rule (FOR ALL … SHALL …)."},
+          "trace": {"type": "array", "items": {"type": "string"}, "description": "Upstream sections this item realizes, e.g. ['PO §4 CAP-003', 'CON-x-002 I-04']."}
+        },
+        "allOf": [
+          {"if": {"properties": {"verify_by": {"const": "property_test"}}}, "then": {"required": ["property", "check"]}},
+          {"if": {"properties": {"verify_by": {"enum": ["e2e_test", "contract_test", "api_check", "live_check"]}}}, "then": {"required": ["check"]}}
+        ]
+      }
+    },
+    "status": {
+      "type": "object",
+      "description": "Written ONLY by acceptance.py mark. Keys are item ids.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["passes"],
+        "additionalProperties": false,
+        "properties": {
+          "passes": {"type": "boolean"},
+          "live_passed": {"type": "boolean"},
+          "last_run": {"type": ["string", "null"]},
+          "by": {"type": ["string", "null"]},
+          "evidence": {"type": ["string", "null"]},
+          "fail_count": {"type": "integer", "minimum": 0},
+          "first_verdict": {"enum": ["pass", "fail", null]},
+          "notes": {"type": "string"},
+          "commit": {"type": ["string", "null"], "description": "git HEAD of the project when the verdict was recorded (DIS-gymkhata-009 P-9)."},
+          "first_pass_commit": {"type": ["string", "null"], "description": "Commit of the item's first PASS; ends its slice's build window (P-9)."},
+          "dirty": {"type": "boolean", "description": "Tracked product files had uncommitted changes when the verdict was recorded."}
+        }
+      }
+    }
+  }
+}

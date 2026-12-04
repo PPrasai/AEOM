@@ -6,73 +6,96 @@ description: >-
   starts a build: "/start-implementation", "build it", "implement the plan",
   "start building this project", or launching a build after reviewing the plan
   from /start-project. It runs the AEOM harness itself (no manual commands):
-  verifies the project is implementation-ready (upstream artifacts frozen,
-  contracts machine-validatable, every quality-attribute scenario backed by an
-  executable check), then builds capability by capability against the frozen
-  contracts, running validation constantly and stopping to log and escalate any
-  Discovery. Works from the aeom-projects root against any target project. It is
-  the deliberate build gate: never start it automatically or as a continuation of
+  verifies the project is implementation-ready (frozen knowledge, frozen
+  acceptance suite, build binding, real captured fixtures), then builds a walking
+  skeleton and one capability at a time — fresh implementer per capability, TDD,
+  two-stage review, and an independent evaluator that uses the running app —
+  until every acceptance item passes. Stops to log and escalate any Discovery.
+  Works from the aeom-projects root against any target project. It is the
+  deliberate build gate: never start it automatically or as a continuation of
   planning — only on the user's explicit go.
 ---
 
 # /start-implementation — plan to working software
 
-Turns a planned, implementation-ready project into real, verified code. This is
-the one step that stays in your hands: I run it **only** when you explicitly say
-go, never as an automatic follow-on from planning. I run every tool myself — you
-never touch a terminal.
+Turns a planned, implementation-ready project into real software that passes its frozen
+acceptance suite. I run it **only** when you explicitly say go. I run every tool myself — you
+never touch a terminal. Procedure: `aeom/playbooks/implement.md` and `aeom/playbooks/evaluate.md`
+(AIP-aeom-core-006/007/008). Read both in full before starting.
 
-## Precondition gate (I refuse if it is not met)
+## 1. Precondition gate (I refuse if it is not met)
 
-Before writing any code I verify — and tell you what I checked — that the project
-is genuinely implementation-ready, per
-`workflow_routing.json#phases.implementation` and
-`governance_rules.json#model_tiering.implementation_phase.preconditions`:
+Run `python3 aeom/scripts/build_session.py readiness --project <dir>` and report what it
+checked. It requires: PO, architecture, specification and contracts frozen; a frozen
+acceptance suite that validates (every capability covered, error/empty-state and live items);
+a `.aeom/build.json` with no TODO commands; real captured fixtures for every external
+endpoint (`check_fixtures.py`); no open blocking discoveries.
 
-1. Every artifact a build task depends on is `frozen` or later (from the ledger).
-2. Contracts are machine-validatable (their OpenAPI/schema checks execute).
-3. Every quality-attribute scenario has an executable verification check — if one
-   is missing, I create it first; without it, that work cannot reach `verified`.
-4. You have explicitly initiated the build.
+**Project planned before these rules existed?** Run
+`python3 aeom/scripts/retrofit_project.py --project <dir>`. It adds the missing scaffolding
+without touching existing artifacts and lists the knowledge work left (write the acceptance
+items, capture fixtures, bind build.json). That work is planning: do it on the knowledge-phase
+model, follow `playbooks/produce.md`, freeze the ACC through `check_transition.py` under
+autonomous planning, then re-run readiness. Tell the user this happened and why.
 
-If a precondition fails I stop and report it rather than partially starting.
+If readiness is still red, stop and report the exact failures. Never start partially.
 
-## How I build
+## 2. Session start
 
-1. **Order the work** from the frozen implementation strategy and contracts,
-   capability by capability. I never invent scope beyond frozen knowledge.
-2. **Write code into the project's `src/`**, realizing the contracts — the specs
-   are the source of truth, the code serves them.
-3. **Validate constantly.** I run the executable checks named in the artifacts —
-   schema/OpenAPI validation, tests, linters, security scans — as I go.
-   Deterministic results are not overridable by reasoning.
-4. **Move state only through `check_transition.py`:** `frozen → implemented` with
-   evidence linked in the ledger; `implemented → verified` only when the named
-   checks pass. Opinion never grants `verified`.
-5. **A mid-build discovery stops the loop.** Hit an undocumented constraint,
-   missing requirement, or a spec reality contradicts? I do not patch silently
-   and do not rewrite a frozen decision in code — I log a `DISCOVERY`, and route
-   it: a blocking one pauses the affected work until the impacted artifact's
-   `change_requested` cycle completes or governance records accepted risk.
-   Changing frozen knowledge goes through `raise_change_request`.
+`python3 aeom/scripts/build_session.py start --project <dir> --actor <me> --model <model>`.
+This activates the hooks' build-session locks and the Stop gate, starts the app, runs the smoke
+check and prints orientation. A red smoke is the first task.
 
-## Model tiering
+## 3. Build
 
-Building runs fine on a cost-efficient model because the deterministic gates
-carry correctness. I escalate back to a stronger model or to you when a Discovery
-is logged, a Trade-off Record opens, a high-tier change is requested, or the same
-check fails three times running.
+Follow `aeom/playbooks/implement.md` exactly:
+
+1. **Slice 0, the walking skeleton**, until `build_gate.py --stage full` is green.
+2. **Then one capability at a time:** sprint contract agreed with the evaluator, then a
+   **fresh implementer subagent** (cost-efficient model allowed) briefed with the sprint
+   contract, the contract sections it touches, every stack pack in `build.json#stack_packs`
+   (`aeom/knowledge/gotchas/`), and the playbook. It works TDD red-first.
+3. **Two-stage review by fresh subagents on the strongest model:** spec compliance (nothing
+   missing, nothing extra), then code quality (stack packs, contracts, playbook §3 rules).
+4. `build_gate.py --stage full`.
+5. **Independent evaluator** (fresh subagent, strongest model, read-only on the product) runs
+   `aeom/playbooks/evaluate.md` against the capability's acceptance items in the running app,
+   writes evidence and records verdicts with `acceptance.py mark`. Failures go back to step 2
+   as the next task list.
+6. Capability done when `build_gate.py --stage capability --capability <CAP>` is green; commit.
+
+When spawning subagents in Claude Code, set the reviewer/evaluator model explicitly (e.g.
+`model: opus`) and the implementer's to the cost-efficient class.
+
+## 4. Discoveries and escalation
+
+Missing or contradicted knowledge stops the affected capability: log
+`templates/DISCOVERY_LOG.md` (set `root_cause` and `found_by`), route per
+`playbooks/discover.md`, never patch silently. Escalate to the knowledge-phase model or to the
+user when: a Discovery is logged, a Trade-off Record opens, a high-tier change is requested,
+the same check fails 3 times, an acceptance item fails 3 times (`ESCALATE`), or the Stop gate
+stays red after 3 blocks.
+
+## 5. Finish
+
+`build_gate.py --stage done` must be green: mutation, live checks against the real services,
+every must item passing, live items live-verified, fixtures real with runtime schemas present.
+Then `check_transition.py --trigger implementation_complete` and `verification_passed` on the
+specification, with the gate evidence paths. `report_metrics.py --save`, then
+`build_session.py end --note "<done / next / risks>"` (refuses a red gate unless I give
+`--red-ack` with a Discovery id).
 
 ## Hard rules
 
-- Never start without your explicit go and a passing precondition gate.
-- Never merge spike code into the build; never change frozen knowledge from
-  inside the code — raise a change request instead.
-- Deterministic truth before reasoning; state only via `check_transition.py`; the
-  repo is authoritative.
+- Never start without the user's explicit go and a green readiness gate.
+- The build agent never edits acceptance items, locked tests, captured fixtures, build.json,
+  external_deps.json, frozen artifacts or `aeom/` (the hooks deny it; scripts re-check it).
+- Only the evaluator records acceptance verdicts, always with an evidence file.
+- Never merge spike code; never change frozen knowledge from code — raise a change request.
+- Deterministic truth before reasoning; state only via `check_transition.py`.
 
 ## Report
 
-Progress by capability, checks passing/failing, Discoveries raised and their
-status; finish with which artifacts reached `verified`, what runs in `src/`, and
-anything escalated back to you.
+Per capability: acceptance items passing (and first-pass or not), checks, Discoveries and their
+status. At the end: which artifacts reached `verified`, the done-gate evidence, how to run the
+app, and anything escalated back to the user.

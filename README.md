@@ -15,13 +15,17 @@ aeom_workspace/
 └── .claude/skills/     # Custom AI skills and playbooks for executing AEOM tasks
 ```
 
-### Using the Skills
+### Installing the harness into a workspace (live, no copies)
 
-The `aeom/skills` directory contains specialized skills that allow the AI agent to drive AEOM methodologies. To use them in your own workspace:
+Run once from the workspace root (re-run after adding a skill to `aeom/skills/`):
 
-1. Copy the contents of the `aeom/skills` folder to `.claude/skills` at the root of your workspace (e.g., `aeom_workspace/.claude/skills`).
-2. Ask the agent to activate a specific skill (e.g., `/start-project` to autonomously take a project from a vision document to a buildable plan, or `/start-implementation` to build a planned project).
-3. The agent will read the corresponding `SKILL.md` from your workspace's `.claude/skills/` directory and execute the steps against the target project.
+```bash
+python aeom/scripts/install_workspace.py
+```
+
+It points `<workspace>/.claude/skills/*` at `aeom/skills/*` (pointer skills, so improvements apply immediately), makes `<workspace>/CLAUDE.md` import `@aeom/CLAUDE.md`, and installs the enforcement hooks (`aeom/hooks/`) in the workspace settings and in every project's `.claude/settings.local.json`. Skills: `/start-project` (vision → buildable plan), `/start-implementation` (plan → verified software), `/evaluate` (independent acceptance run).
+
+Projects planned before the build loop existed are brought up to date with `python aeom/scripts/retrofit_project.py --project <dir>` (or `--all`); `/start-implementation` runs it automatically.
 
 ## Layout
 
@@ -33,8 +37,10 @@ The `aeom/skills` directory contains specialized skills that allow the AI agent 
 | `harness/` | Harness configuration: workflow routing, governance rules (reviewers, risk tiers, approval authority, model tiering), project-scale profiles, and health metrics definitions. |
 | `playbooks/` | Operating procedures for each engineering capability (Brainstorm, Produce, Review, Validate, Discover, Spike). |
 | `scripts/` | Deterministic Harness tooling: `init_project`, `lint_frontmatter`, `check_transition`, `report_metrics`, `build_knowledge_index`. See `scripts/README.md`. |
-| `knowledge/` | Generated institutional-knowledge index across all projects (`build_knowledge_index.py`). Consulted during brainstorming/review as [E3] evidence. |
-| `CLAUDE.md` | Harness bootstrap read automatically by agent sessions. Copy it once to the workspace root that contains `aeom/` and your project folders. |
+| `knowledge/` | Generated institutional-knowledge index across all projects (`build_knowledge_index.py`), plus `knowledge/gotchas/` — stack lessons from past discoveries that the implementer and reviewers must read. |
+| `hooks/` | Claude Code hooks enforcing the hard rules deterministically (AIP-aeom-core-006). Installed live by `scripts/install_workspace.py`. |
+| `tests/` | Harness self-tests (`python aeom/tests/test_build_loop.py`). |
+| `CLAUDE.md` | Harness bootstrap read automatically by agent sessions. Imported (not copied) by the workspace-root `CLAUDE.md` via `install_workspace.py`. |
 
 ## How a project starts
 
@@ -49,7 +55,8 @@ The `aeom/skills` directory contains specialized skills that allow the AI agent 
 2. **Evidence Before Opinion** — every claim in an artifact carries an evidence class; unsupported claims are recorded as assumptions and routed to Discovery or Spike.
 3. **Deterministic Truth Before Reasoning** — where a linter, schema validator, test, or benchmark can decide, no reasoning engine may overrule it.
 4. **Progressive Freezing** — changes to `frozen`+ artifacts occur only via the `change_requested` transition with governance approval. There is no informal path.
-5. **Implementation is user-initiated** — when knowledge is frozen and gates are green, the Harness reports "implementation-ready" and stops. A human starts implementation explicitly (typically on a cost-efficient model; see `harness/governance_rules.json#model_tiering`).
+5. **Done is defined before code** — every project has a frozen acceptance suite; only an independent evaluator, operating the running product, records that an item passes (AIP-aeom-core-007).
+6. **Implementation is user-initiated** — when knowledge is frozen and gates are green, the Harness reports "implementation-ready" and stops. A human starts implementation explicitly (typically on a cost-efficient model; see `harness/governance_rules.json#model_tiering`).
 
 ## Evolving this workspace
 

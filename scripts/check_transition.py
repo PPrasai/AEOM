@@ -13,6 +13,9 @@ What it enforces deterministically:
   * evidence links required for: raise_change_request, implementation_complete,
     verification_passed. rationale required for: reject, abandon, change_denied.
   * Ledger integrity: monotonic seq, front-matter state agrees with latest entry.
+  * Acceptance suites (AIP-007) must validate and be sealed to enter review or freeze.
+  * implementation_complete / verification_passed on a specification need a GREEN
+    build_gate evidence file (stage full+/done) — verification is never opinion.
   * change_denied restores the state held before change_requested (recorded as
     previous_state_held), per the state machine's return-to-previous rule.
   * Version discipline: patch bump on resubmit, minor bump on change_approved.
@@ -50,7 +53,99 @@ AUTO_GUARDS = {
     "evidence_artifact_linked (discovery|trade_off_record|rationale)",
     "implementation_evidence_linked_in_ledger",
     "verification_evidence_linked_in_ledger",
+    "depends_on_targets_frozen_or_later",          # AIP-aeom-core-005: computed below
+    "acceptance_suite_valid_and_sealed",           # AIP-aeom-core-007: computed below
+    "green_gate_evidence_linked",                  # AIP-aeom-core-007: computed below
 }
+
+# AIP-aeom-core-007: which gate stage must be green, per (trigger, artifact_type).
+GATE_REQUIRED = {
+    ("implementation_complete", "specification"): {"full", "capability", "done"},
+    ("verification_passed", "specification"): {"done"},
+}
+
+
+def check_acceptance_suite(art_path: Path, fm: dict, trigger: str) -> None:
+    """AIP-aeom-core-007: an acceptance suite cannot enter review or freeze unless it
+    validates (coverage, no placeholders) and its sealed hash matches its items."""
+    if fm.get("artifact_type") != "acceptance_suite" or trigger not in {"submit_for_review", "resubmit", "freeze"}:
+        return
+    import acceptance
+    proj = lib.find_project_dir(art_path)
+    if proj is None:
+        lib.die("acceptance suite is not inside a project (.aeom/project.json not found)")
+    res, ctx = acceptance.validate(proj)
+    fails = [r["msg"] for r in res if r["level"] == "FAIL"]
+    if fails:
+        lib.die("acceptance suite does not validate:\n  - " + "\n  - ".join(fails))
+    if ctx and acceptance.suite_hash(ctx["suite"]) != (fm.get("suite_hash") or "").strip():
+        lib.die("acceptance suite is not sealed at its current content — run `acceptance.py seal` "
+                "(only legal in draft/revise) before this transition")
+
+
+def check_gate_evidence(art_path: Path, fm: dict, trigger: str, evidence: list[str]) -> None:
+    """AIP-aeom-core-007: implementation/verification claims on a specification need a
+    GREEN build_gate evidence file of the right stage. Opinion never grants 'verified'."""
+    stages = GATE_REQUIRED.get((trigger, fm.get("artifact_type")))
+    if not stages:
+        return
+    proj = lib.find_project_dir(art_path)
+    if proj is None:
+        lib.die("artifact is not inside a project (.aeom/project.json not found)")
+    if lib.load_build_config(proj) is None:
+        lib.die(f"'{trigger}' now requires build_gate evidence, and this project has no .aeom/build.json — "
+                f"run aeom/scripts/retrofit_project.py and complete the build binding (AIP-aeom-core-007)")
+    for ev in evidence:
+        p = Path(ev)
+        if not p.is_absolute():
+            p = proj / ev
+        if p.name.startswith("gate-") and p.suffix == ".json" and p.exists():
+            try:
+                rep = lib.load_json(p)
+            except ValueError:
+                continue
+            if rep.get("result") == "green" and rep.get("stage") in stages:
+                return
+    lib.die(f"'{trigger}' on a specification needs --evidence pointing to a GREEN "
+            f"build_gate report of stage {sorted(stages)} (.aeom/evidence/gate-*.json). "
+            f"Run `python aeom/scripts/build_gate.py --project <dir> --stage {sorted(stages)[-1]}`.")
+
+# States that satisfy state-machine invariant 4 for depends_on targets.
+DEP_SETTLED = {"frozen", "implemented", "verified"}
+# AIP-aeom-core-005: a discovery's depends_on names the artifact it OBSERVES,
+# which is legitimately often pre-freeze; the invariant targets knowledge
+# consumption, not commentary.
+DEP_EXEMPT_TYPES = {"discovery"}
+
+
+def check_dependency_states(fm: dict, entries: list[dict], trigger: str) -> None:
+    """Enforce state-machine invariants 3 and 4 on depends_on targets (AIP-aeom-core-005).
+
+    freeze                    -> every target must be frozen/implemented/verified (hard refuse)
+    submit_for_review/resubmit -> refuse targets in change_requested; WARN if not yet frozen+
+    """
+    if fm.get("artifact_type") in DEP_EXEMPT_TYPES:
+        return
+    deps = fm.get("depends_on") or []
+    if not deps or trigger not in {"freeze", "submit_for_review", "resubmit"}:
+        return
+    latest: dict[str, str] = {}
+    for e in entries:
+        latest[e["artifact_id"]] = e["to_state"]
+    for dep in deps:
+        state = latest.get(dep)
+        if state is None:
+            lib.die(f"depends_on target '{dep}' has no entry in this project's ledger — "
+                    f"unregistered or misspelled dependency (invariant 4)")
+        if state == "change_requested":
+            lib.die(f"depends_on target '{dep}' is in change_requested — "
+                    f"this artifact may not advance until it settles (invariant 3)")
+        if trigger == "freeze" and state not in DEP_SETTLED:
+            lib.die(f"cannot freeze: depends_on target '{dep}' is '{state}', not frozen+ "
+                    f"(invariant 4: downstream artifacts may only depend on settled knowledge)")
+        if trigger in {"submit_for_review", "resubmit"} and state not in DEP_SETTLED:
+            print(f"WARN: depends_on target '{dep}' is '{state}' (not frozen+); "
+                  f"it must be settled before this artifact can freeze")
 
 
 def main() -> int:
@@ -109,6 +204,13 @@ def main() -> int:
     if mine and mine[-1]["to_state"] != state:
         lib.die(f"front-matter state '{state}' disagrees with ledger latest "
                 f"'{mine[-1]['to_state']}' — resolve before any transition")
+
+    # 4b. Dependency-state gate (AIP-aeom-core-005; state-machine invariants 3 & 4)
+    check_dependency_states(fm, entries, args.trigger)
+
+    # 4c. Build-loop gates (AIP-aeom-core-007)
+    check_acceptance_suite(art_path, fm, args.trigger)
+    check_gate_evidence(art_path, fm, args.trigger, args.evidence)
 
     # 5. change_denied: compute restore target
     to_state = tr["to"]

@@ -1,0 +1,32 @@
+{
+  "project_root": ".",
+  "init": "bash init.sh",
+  "smoke": "npm run smoke",
+  "base_url": "http://localhost:5173",
+  "checks": {
+    "fast": [
+      {"name": "typecheck", "cmd": "npm run typecheck", "timeout_s": 180},
+      {"name": "lint", "cmd": "npm run lint", "timeout_s": 180}
+    ],
+    "full": [
+      {"name": "unit", "cmd": "npm test", "timeout_s": 600},
+      {"name": "e2e", "cmd": "npm run test:e2e", "timeout_s": 900}
+    ],
+    "contract": [
+      {"name": "fixture-replay", "cmd": "npm run test:contract", "timeout_s": 300}
+    ],
+    "property": [],
+    "mutation": [
+      {"name": "mutation-core", "cmd": "npx stryker run", "timeout_s": 1800}
+    ],
+    "live": [
+      {"name": "live-external", "cmd": "npm run test:live", "timeout_s": 600}
+    ]
+  },
+  "fast_check_globs": ["src/**", "apps/**", "packages/**"],
+  "post_edit_checks": "fast",
+  "stop_stage": "full",
+  "locked_paths": ["e2e/acceptance/**", "fixtures/external/**"],
+  "e2e_budgets": {"console_errors": 0, "failed_requests": 0},
+  "stack_packs": ["external-apis", "ui-interaction"]
+}

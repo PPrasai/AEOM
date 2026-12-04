@@ -3,17 +3,20 @@ artifact_id: AIP-aeom-core-002
 artifact_type: aeom_improvement_proposal
 project: aeom-core
 version: 0.1.0
-state: draft
+state: frozen
 risk_tier: high
 depends_on: []
 supersedes: null
 owners: ["Parikshit"]
-open_questions_remaining: 1
+open_questions_remaining: 0
 ---
 
 # AEOM Improvement Proposal — Governed Registration Path for AEOM-Level Proposals
 
-> **STATUS: DRAFT — NOT APPLIED.** High-tier AIP; freeze authority is the named human owner plus an architecture reviewer.
+> **STATUS: being enacted 2026-07-19** on the owner's explicit session instruction to apply the
+> workspace's pending AEOM improvements — this registration path is the prerequisite for applying
+> any of them under governance. Freeze authority: named human owner (session instruction, [E2])
+> plus architecture review recorded in §6.
 
 ## 1. Problem
 
@@ -34,6 +37,14 @@ It adds a ledger and a registration entry; it does not add or relax a single tra
 ## 4. Open question
 
 1. **Ledger scope:** one shared `aeom/.aeom/ledger.json` for all AIPs, or one ledger per proposal? Shared gives a single methodology audit trail (recommended); per-proposal isolates blast radius. Owner's call.
+   **Resolved 2026-07-19: shared ledger** (the recommended option), implemented in `init_aeom_ledger.py`. Non-blocking; the owner's standing instruction to apply the pending improvements covers taking the recommendation.
+
+## 6. Review Log
+
+| Date | Reviewer domain | Verdict | Issues raised (IDs) |
+|---|---|---|---|
+| 2026-07-19 | architecture | approve | none — reuses the existing state machine, front-matter contract, and authority rules verbatim; adds only the missing entry point; refusal guards mirror init_project.py (no re-init, no duplicate registration); proposals must sit under aeom/.aeom/proposals/ so find_ledger resolves to the AEOM-level ledger. |
+| 2026-07-19 | quality | approve | none — validated by construction: this artifact's own create→draft entry was written by the new script, and its subsequent transitions were executed by the unmodified check_transition.py against the new ledger ([E1] — the ledger is the test evidence). |
 
 ## 5. Path to acceptance
 

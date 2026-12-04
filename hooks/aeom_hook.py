@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""aeom_hook — deterministic enforcement of AEOM's hard rules via Claude Code hooks.
+
+Implements AIP-aeom-core-006. Installed at the workspace root by
+scripts/install_workspace.py; the settings point at THIS file, so any change here
+applies to every project immediately (no copies).
+
+    run.sh pre   (PreToolUse:  Edit|Write|MultiEdit|NotebookEdit|Bash)
+    run.sh post  (PostToolUse: Edit|Write|MultiEdit|NotebookEdit)
+    run.sh stop  (Stop)
+
+PreToolUse — DENY:
+  1. any write to a project or AEOM ledger.json (state moves only via check_transition.py);
+  2. edits to an artifact whose state is frozen/implemented/verified/superseded/rejected
+     (change goes through raise_change_request);
+  3. edits that change an artifact's `state:` line (only check_transition.py moves state);
+  4. edits to acceptance.json once its ACC has left draft/revise (verdicts via acceptance.py mark);
+  5. writes to harness-written evidence (gate-*.json, acceptance_log.jsonl, build_session.json);
+  6. during an ACTIVE build session: build.json#locked_paths, build.json itself,
+     external_deps.json, and anything under aeom/ (methodology is not edited mid-build);
+  7. Bash commands that visibly rewrite a ledger or an artifact's state (best-effort pattern match).
+
+PostToolUse — feedback (blocks with the failure so the agent fixes it now):
+  * artifact .md edited  -> lint_frontmatter;
+  * code edited during an active session (build.json#fast_check_globs) -> build_gate --stage fast.
+
+Stop — during an active session the agent may not end its turn while
+build_gate --stage <build.json#stop_stage> is red. After 3 consecutive blocks the stop
+is allowed, the red result is written to evidence, and escalation is announced
+(governance_rules.json#model_tiering: 3 failed attempts -> escalate).
+
+Failure policy: hook errors FAIL OPEN (exit 0, logged to <workspace>/.claude/aeom-hook-errors.log)
+so a broken hook never bricks a session; the same rules are re-checked by check_transition.py,
+acceptance.py and build_gate.py, which do not depend on hooks.
+No third-party imports here (pyyaml may be absent where hooks run).
+"""
+from __future__ import annotations
+
+import datetime
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+import traceback
+from pathlib import Path
+
+AEOM = Path(__file__).resolve().parent.parent
+WORKSPACE = AEOM.parent
+SCRIPTS = AEOM / "scripts"
+IMMUTABLE = {"frozen", "implemented", "verified", "superseded", "rejected"}
+SEALABLE = {"draft", "revise"}
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+MAX_STOP_BLOCKS = 3
+HARNESS_SCRIPTS = re.compile(r"(check_transition|init_project|init_aeom_ledger|acceptance|build_session|"
+                             r"build_gate|retrofit_project|report_metrics|build_knowledge_index|"
+                             r"lint_frontmatter|check_fixtures|install_workspace)\.py")
+WRITE_OPS = re.compile(r"(>|\btee\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
+                       r"\btruncate\b|Set-Content|Out-File|open\([^)]*['\"][wa]|write_text|json\.dump)")
+FM_STATE_RE = re.compile(r"^state:\s*['\"]?([a-z_]+)", re.M)
+FM_ID_RE = re.compile(r"^artifact_id:\s*['\"]?([A-Z]+-[a-z0-9-]+-[0-9]{3,})", re.M)
+FM_TYPE_RE = re.compile(r"^artifact_type:\s*['\"]?([a-z_]+)", re.M)
+
+
+# --------------------------------------------------------------------------- utils
+
+def out(obj: dict) -> None:
+    sys.stdout.write(json.dumps(obj))
+    sys.stdout.flush()
+
+
+def deny(reason: str) -> None:
+    out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                "permissionDecisionReason": f"AEOM: {reason}"}})
+
+
+def frontmatter(text: str) -> str | None:
+    if not text.startswith("---"):
+        return None
+    end = text.find("\n---", 3)
+    return text[3:end] if end != -1 else None
+
+
+def artifact_info(path: Path) -> tuple[str | None, str | None, str | None]:
+    """(artifact_id, artifact_type, state) without yaml."""
+    try:
+        fm = frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return None, None, None
+    if not fm:
+        return None, None, None
+    i, t, s = FM_ID_RE.search(fm), FM_TYPE_RE.search(fm), FM_STATE_RE.search(fm)
+    return (i.group(1) if i else None, t.group(1) if t else None, s.group(1) if s else None)
+
+
+def find_project(p: Path) -> Path | None:
+    p = p.resolve()
+    for parent in [p] + list(p.parents):
+        if (parent / ".aeom" / "project.json").exists():
+            return parent
+    return None
+
+
+def load_json(p: Path):
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def session(proj: Path) -> dict | None:
+    sp = proj / ".aeom" / "build_session.json"
+    try:
+        s = load_json(sp)
+        return s if s.get("active") else None
+    except Exception:
+        return None
+
+
+def build_cfg(proj: Path) -> dict:
+    try:
+        return load_json(proj / ".aeom" / "build.json")
+    except Exception:
+        return {}
+
+
+def rel_to(path: Path, base: Path) -> str | None:
+    try:
+        return str(path.resolve().relative_to(base.resolve())).replace("\\", "/")
+    except ValueError:
+        return None
+
+
+def matches(rel: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(rel, pat.rstrip("/*") + "/*")
+               or rel == pat.rstrip("/*") for pat in patterns)
+
+
+def target_path(event: dict) -> Path | None:
+    ti = event.get("tool_input") or {}
+    raw = ti.get("file_path") or ti.get("notebook_path") or ti.get("path")
+    if not raw:
+        return None
+    p = Path(raw)
+    if not p.is_absolute():
+        p = Path(event.get("cwd") or ".") / p
+    return p
+
+
+def proposed_texts(event: dict) -> list[tuple[str, str]]:
+    """(old, new) fragments the tool is about to write."""
+    tool, ti = event.get("tool_name"), event.get("tool_input") or {}
+    if tool == "Edit":
+        return [(ti.get("old_string", ""), ti.get("new_string", ""))]
+    if tool == "MultiEdit":
+        return [(e.get("old_string", ""), e.get("new_string", "")) for e in ti.get("edits", [])]
+    if tool == "Write":
+        return [("", ti.get("content", ""))]
+    return []
+
+
+def log_error(where: str) -> None:
+    try:
+        d = WORKSPACE / ".claude"
+        d.mkdir(exist_ok=True)
+        with (d / "aeom-hook-errors.log").open("a", encoding="utf-8") as f:
+            f.write(f"\n[{datetime.datetime.now().isoformat()}] {where}\n{traceback.format_exc()}")
+    except Exception:
+        pass
+
+
+def run_script(args: list[str], timeout: int) -> tuple[int, str]:
+    try:
+        p = subprocess.run([sys.executable, *args], capture_output=True, text=True, timeout=timeout,
+                           encoding="utf-8", errors="replace")
+        return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()
+    except subprocess.TimeoutExpired:
+        return 124, f"timed out after {timeout}s"
+
+
+# --------------------------------------------------------------------------- PreToolUse
+
+def pre(event: dict) -> None:
+    tool = event.get("tool_name")
+    if tool == "Bash":
+        return pre_bash(event)
+    if tool not in EDIT_TOOLS:
+        return
+    path = target_path(event)
+    if path is None:
+        return
+    name = path.name
+    parts = [x.lower() for x in path.parts]
+
+    # 1. ledgers
+    if name == "ledger.json" and ".aeom" in parts:
+        return deny("ledger.json is written only by check_transition.py / init tooling. "
+                    "Move state with `python aeom/scripts/check_transition.py --artifact … --trigger …`.")
+    # 5. harness-written evidence
+    if ".aeom" in parts and (name in {"acceptance_log.jsonl", "build_session.json"}
+                             or (name.startswith("gate-") and name.endswith(".json"))):
+        return deny(f"{name} is written only by the harness scripts (acceptance.py / build_gate.py / "
+                    f"build_session.py). Evidence cannot be hand-authored.")
+
+    existing = path.exists()
+    # 2'. new artifacts are born in draft
+    if not existing and path.suffix == ".md" and tool == "Write":
+        content = (event.get("tool_input") or {}).get("content", "")
+        fm = frontmatter(content) or ""
+        s, i = FM_STATE_RE.search(fm), FM_ID_RE.search(fm)
+        if i and s and s.group(1) != "draft":
+            return deny(f"new artifact {i.group(1)} must be created in state 'draft' (got '{s.group(1)}'); "
+                        f"it advances only through check_transition.py.")
+    # 2/3. artifacts
+    if existing and path.suffix == ".md":
+        aid, atype, state = artifact_info(path)
+        if aid and state in IMMUTABLE:
+            return deny(f"{aid} is '{state}'. Frozen knowledge is changed only via "
+                        f"`check_transition.py --trigger raise_change_request` with a Discovery as evidence.")
+        if aid:
+            for old, new in proposed_texts(event):
+                ns, os_ = FM_STATE_RE.search(new), FM_STATE_RE.search(old)
+                if tool == "Write":
+                    if ns and state and ns.group(1) != state:
+                        return deny(f"{aid}: changing `state:` by hand ({state} -> {ns.group(1)}). "
+                                    f"Only check_transition.py moves state.")
+                elif ns and (not os_ or ns.group(1) != os_.group(1)):
+                    return deny(f"{aid}: editing the `state:` line by hand. Only check_transition.py moves state.")
+    # 4. acceptance data
+    if name == "acceptance.json" and ".aeom" in parts:
+        for md in path.parent.glob("*.md"):
+            aid, atype, state = artifact_info(md)
+            if atype == "acceptance_suite" and state and state not in SEALABLE:
+                return deny(f"acceptance.json belongs to {aid} which is '{state}'. Items are frozen; "
+                            f"verdicts go through `acceptance.py mark`; changing items needs raise_change_request.")
+
+    # 6. build-session locks
+    if rel_to(path, AEOM) is not None and active_projects(event):
+        return deny("an implementation session is active: the AEOM methodology (aeom/) is not edited "
+                    "mid-build. Log a Discovery; methodology changes go through an AIP in a planning session.")
+    proj = find_project(path if existing else path.parent)
+    if proj and session(proj):
+        rel = rel_to(path, proj) or ""
+        if rel in {".aeom/build.json", ".aeom/external_deps.json"}:
+            return deny(f"{rel} is the frozen build binding; changing gates or external contracts mid-build "
+                        f"needs a Discovery and a governed change, not an edit.")
+        locked = build_cfg(proj).get("locked_paths") or []
+        if rel and matches(rel, locked):
+            return deny(f"{rel} is a locked path (build.json#locked_paths: acceptance tests / real fixtures). "
+                        f"The build agent makes tests pass by changing the product, never the tests. "
+                        f"If the test is wrong, log a Discovery.")
+
+
+def pre_bash(event: dict) -> None:
+    cmd = (event.get("tool_input") or {}).get("command", "")
+    if not cmd or HARNESS_SCRIPTS.search(cmd):
+        return
+    if "ledger.json" in cmd and WRITE_OPS.search(cmd):
+        return deny("this command appears to write a ledger.json. Ledgers change only through "
+                    "check_transition.py (best-effort match; rephrase if this is a read).")
+    if re.search(r"\.aeom", cmd) and re.search(r"state:", cmd) and WRITE_OPS.search(cmd):
+        return deny("this command appears to rewrite an artifact's `state:`. Only check_transition.py moves state.")
+    if re.search(r"acceptance\.json", cmd) and WRITE_OPS.search(cmd):
+        return deny("this command appears to write acceptance.json. Use `acceptance.py mark` for verdicts.")
+
+
+# --------------------------------------------------------------------------- PostToolUse
+
+def post(event: dict) -> None:
+    if event.get("tool_name") not in EDIT_TOOLS:
+        return
+    path = target_path(event)
+    if path is None or not path.exists():
+        return
+    parts = [x.lower() for x in path.parts]
+    if path.suffix == ".md" and ".aeom" in parts:
+        aid, _, _ = artifact_info(path)
+        if aid:
+            code, txt = run_script([str(SCRIPTS / "lint_frontmatter.py"), str(path)], 60)
+            if code != 0:
+                return out({"decision": "block",
+                            "reason": f"AEOM: front-matter lint failed for {aid} — fix before continuing:\n{txt[-2000:]}"})
+        return
+    proj = find_project(path)
+    if not proj or not session(proj):
+        return
+    cfg = build_cfg(proj)
+    if cfg.get("post_edit_checks", "fast") != "fast":
+        return
+    rel = rel_to(path, proj) or ""
+    globs = cfg.get("fast_check_globs") or ["src/**", "apps/**", "packages/**"]
+    if not matches(rel, globs):
+        return
+    code, txt = run_script([str(SCRIPTS / "build_gate.py"), "--project", str(proj),
+                            "--stage", "fast", "--no-save"], 300)
+    if code != 0:
+        out({"decision": "block",
+             "reason": f"AEOM fast checks are RED after editing {rel}. Fix now, before the next edit:\n{txt[-3000:]}"})
+
+
+# --------------------------------------------------------------------------- Stop
+
+def active_projects(event: dict) -> list[Path]:
+    cwd = Path(event.get("cwd") or ".")
+    found = []
+    p = find_project(cwd)
+    if p:
+        found.append(p)
+    else:
+        for sp in sorted(cwd.glob("*/.aeom/build_session.json")):
+            found.append(sp.parent.parent)
+    return [p for p in found if session(p)]
+
+
+def stop(event: dict) -> None:
+    for proj in active_projects(event):
+        sp = proj / ".aeom" / "build_session.json"
+        sess = load_json(sp)
+        stage = build_cfg(proj).get("stop_stage", "full")
+        code, txt = run_script([str(SCRIPTS / "build_gate.py"), "--project", str(proj), "--stage", stage], 1700)
+        if code == 0:
+            if sess.get("stop_blocks"):
+                sess["stop_blocks"] = 0
+                sp.write_text(json.dumps(sess, indent=2), encoding="utf-8")
+            continue
+        sess["stop_blocks"] = int(sess.get("stop_blocks", 0)) + 1
+        sp.write_text(json.dumps(sess, indent=2), encoding="utf-8")
+        if sess["stop_blocks"] <= MAX_STOP_BLOCKS:
+            return out({"decision": "block", "reason":
+                        f"AEOM Stop gate ({stage}) is RED for {proj.name} — you may not finish with a broken "
+                        f"build (attempt {sess['stop_blocks']}/{MAX_STOP_BLOCKS}). Fix it, or if the failure "
+                        f"reflects missing/wrong knowledge, log a Discovery and pause the capability.\n{txt[-3000:]}"})
+        ev = proj / ".aeom" / "evidence"
+        ev.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        (ev / f"stop-gate-red-{stamp}.json").write_text(json.dumps(
+            {"project": proj.name, "stage": stage, "stop_blocks": sess["stop_blocks"], "output_tail": txt[-4000:]},
+            indent=2), encoding="utf-8")
+        return out({"systemMessage":
+                    f"AEOM: {proj.name}'s build gate is still RED after {MAX_STOP_BLOCKS} fix attempts. "
+                    f"Stopping is allowed only so this can be ESCALATED (governance_rules.json#model_tiering). "
+                    f"Evidence: .aeom/evidence/stop-gate-red-{stamp}.json"})
+
+
+def main() -> int:
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    try:
+        raw = sys.stdin.read()
+        event = json.loads(raw) if raw.strip() else {}
+        {"pre": pre, "post": post, "stop": stop}.get(mode, lambda e: None)(event)
+    except Exception:  # fail open, loudly
+        log_error(f"mode={mode}")
+        sys.stderr.write("AEOM hook error (failing open); see .claude/aeom-hook-errors.log\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

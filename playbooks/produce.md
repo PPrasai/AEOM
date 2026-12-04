@@ -14,6 +14,9 @@
 4. Self-check against the artifact's freeze-gate criteria before submitting (`draft → review` guards in the state machine).
 5. Submit for review. Never self-approve; never edit state.
 
+## Build-loop artifacts (AIP-aeom-core-007/008)
+In the contracts phase, Produce also creates: the **acceptance suite** (`templates/ACCEPTANCE_SUITE.md` + `acceptance.json`, via `acceptance.py init`), the **build binding** (`.aeom/build.json`), and the **external reality manifest** (`.aeom/external_deps.json` with real captured fixtures). Acceptance items describe what a user observes, never implementation; they include unhappy paths (error, empty, rate-limited, partial) and interaction side-effects. Seal the suite before review.
+
 ## During revise cycles
 - Address every open Issue by ID; each edit cites the Issue it resolves.
 - Disputing an Issue is legitimate — record the dispute; conflicting reviewer positions escalate to a Trade-off Record.

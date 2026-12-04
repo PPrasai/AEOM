@@ -1,0 +1,94 @@
+# Playbook — Implement
+
+**Purpose:** Realize frozen knowledge as working software that passes its frozen acceptance suite
+the first time the owner sees it. Adopted by AIP-aeom-core-007; enforced by the hooks of
+AIP-aeom-core-006 and the scripts named below.
+
+**Model roles** (`governance_rules.json#model_tiering.implementation_phase.roles`): the
+*implementer* may run on a cost-efficient model; the *spec-compliance reviewer*, the
+*code-quality reviewer* and the *evaluator* run on the knowledge-phase model class, each in a
+fresh context. Judging is where model capability buys correctness.
+
+## 0. Session start (every session, no exceptions)
+
+`python aeom/scripts/build_session.py start --project <dir> --actor <who> --model <name>`
+
+It refuses unless `readiness` is green, then starts the app (`build.json#init`), runs the smoke
+check, and prints the progress log, recent commits, acceptance status and the next capability.
+**A red smoke is the first task** — never build on a broken tree.
+
+## 1. Slice 0 — walking skeleton
+
+Before any capability: the thinnest end-to-end path through every layer the architecture names
+(UI → API → storage → one real external call), deployed or run exactly as production will run.
+It proves the toolchain, the init script, the e2e harness and the evaluator's access. No feature
+work starts until `build_gate.py --stage full` is green on the skeleton.
+
+## 2. One capability at a time
+
+For the next capability in SPECIFICATION §2 order:
+
+1. **Sprint contract.** Write `.aeom/sprints/<CAP>.md`: the acceptance item ids this capability
+   must pass, the files/modules expected to change, the tests that will be written first, and
+   how each item will be verified. The evaluator (fresh context) reviews it and either agrees or
+   lists gaps; iterate until agreed. The contract may add *tests*; it may never change the
+   acceptance items.
+2. **Read the stack packs.** Every `knowledge/gotchas/<pack>.md` named in `build.json#stack_packs`
+   goes into the implementer's context. They are prior projects' bugs; repeating one is a
+   review Issue.
+3. **Implement with a fresh subagent, TDD red-first.** Brief: the sprint contract, the relevant
+   frozen contract sections, the stack packs, this playbook. For each behaviour: write the
+   failing test, run it and **see it fail for the expected reason**, write the minimal code, see
+   it pass, commit. A test written after the code proves nothing about detection.
+4. **Stage-1 review — spec compliance** (fresh subagent). Diff vs sprint contract and acceptance
+   items: everything required is present; nothing extra was built (YAGNI); every external call
+   goes through a runtime schema; every data view has loading/empty/error/partial states.
+5. **Stage-2 review — code quality** (fresh subagent). Against the stack packs, the contracts'
+   invariants and the rules in §3. Issues go back to step 3; the implementer never self-approves.
+6. **Gate.** `python aeom/scripts/build_gate.py --project <dir> --stage full` must be green.
+7. **Evaluate.** Hand the capability to the evaluator (`playbooks/evaluate.md`). Failed items
+   come back with the evaluator's report as the next task list. Three failures of the same item
+   ⇒ escalate (acceptance.py prints `ESCALATE`).
+8. **Capability done** when `build_gate.py --stage capability --capability <CAP>` is green.
+   Commit, append a progress note, move to the next capability.
+
+## 3. Rules the code must follow (each one is a past project's bug)
+
+- **Parse, never cast, at every boundary.** External responses go through the runtime schema
+  named in `external_deps.json`; unknown enum values degrade visibly (shown as-is + logged),
+  never throw-and-skip (DIS-gov-graph-006).
+- **No silent emptiness.** Every query result distinguishes loading / empty / error / partial.
+  A list that drops items must count and surface the drops. An empty result from a source that
+  should have data is an error state until proven otherwise (DIS-gov-graph-013).
+- **Typed clients from contracts.** Calls to the product's own API use a client generated from
+  (or type-checked against) the frozen contract — a route or field mismatch must be a compile
+  error, not a runtime 404 (route-ordering class of bug).
+- **Partial failure is partial.** Independent fetches use `allSettled`-style handling; one failing
+  call never blanks the whole view (DIS-gov-graph-010). Bursty calls to rate-limited services are
+  throttled and backed off.
+- **Never invent endpoints or fields.** If the frozen contract or captured fixture does not show
+  it, it does not exist: log a Discovery (DIS-gov-graph-009).
+- **Interaction side-effects are behaviour.** When a click changes selection, check what happens
+  to every other element on the view; write the test for it (DIS-gov-graph-015/016).
+- **Property tests for invariants.** Contract invariants that hold for all inputs (sums,
+  ordering, idempotency, round-trips) get a property-based test (fast-check / Hypothesis), not
+  three examples.
+- **Budgets are tests.** Bundle/precache/latency budgets run in `checks.full`, so a slice cannot
+  silently consume the whole budget (DIS-petcare-006).
+
+## 4. What the implementer may never do
+
+- Edit acceptance items, locked tests, captured fixtures, `build.json`, `external_deps.json`,
+  frozen artifacts or `aeom/` (the hooks deny it; the scripts re-check it).
+- Mark acceptance items (only the evaluator records verdicts).
+- Make a test pass by weakening it, skipping it, or mocking the thing under test.
+- End a turn on a red gate (the Stop hook blocks; three blocks ⇒ escalation).
+- Patch around missing knowledge. Missing or wrong knowledge ⇒ `templates/DISCOVERY_LOG.md`
+  with `root_cause` and `found_by`, pause the capability.
+
+## 5. Finish
+
+After the last capability: `build_gate.py --stage done` (mutation, live checks, every must item
+including live verification, real fixtures with runtime schemas present). Then
+`check_transition.py … --trigger implementation_complete` / `verification_passed` with the gate
+evidence, `report_metrics.py --save`, and `build_session.py end --note "…"`.

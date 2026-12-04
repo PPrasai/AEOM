@@ -1,10 +1,13 @@
 {
   "$id": "aeom/harness/workflow_routing.json",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Harness project-initialization routing. Classifies the initiating input deterministically where possible, then dispatches the matching route. Reasoning engines execute steps; the Harness owns sequencing, gates, and state.",
-
   "input_classification": {
-    "order": ["deterministic_checks", "reasoning_classification", "fallback"],
+    "order": [
+      "deterministic_checks",
+      "reasoning_classification",
+      "fallback"
+    ],
     "deterministic_checks": {
       "description": "Structural checks run before any reasoning. A document is a 'detailed_project_overview' only if it substantively completes the sections a Product Overview requires.",
       "detailed_project_overview_criteria": {
@@ -25,7 +28,11 @@
       },
       "vision_document_criteria": {
         "description": "Anything articulating intent/outcome but failing the overview criteria.",
-        "signals": ["missing_or_sparse_constraints", "unquantified_success", "capabilities_absent_or_aspirational"]
+        "signals": [
+          "missing_or_sparse_constraints",
+          "unquantified_success",
+          "capabilities_absent_or_aspirational"
+        ]
       }
     },
     "reasoning_classification": {
@@ -39,7 +46,6 @@
       "question": "Is this input a broad vision to be explored (Q&A + feasibility study) or a settled overview to be architected directly?"
     }
   },
-
   "routes": {
     "vision_document": {
       "description": "Broad vision: resolve ambiguity via Brainstorming Q&A, produce a Feasibility Matrix, gate on its approval before any architecture work.",
@@ -74,7 +80,10 @@
         {
           "id": "V4",
           "capability": "review",
-          "reviewers": ["product", "ux"],
+          "reviewers": [
+            "product",
+            "ux"
+          ],
           "gate": "PRODUCT_OVERVIEW reaches state 'approved'"
         },
         {
@@ -82,7 +91,9 @@
           "capability": "produce",
           "action": "instantiate_template",
           "template": "templates/FEASIBILITY_MATRIX.md",
-          "config": { "evaluation_mode": "full" },
+          "config": {
+            "evaluation_mode": "full"
+          },
           "detail": "Evaluate language, framework, infrastructure per template forcing functions. Commission spikes for any axis decided only by [A] evidence."
         },
         {
@@ -95,7 +106,11 @@
         {
           "id": "V7",
           "capability": "review",
-          "reviewers": ["architecture", "security", "performance"],
+          "reviewers": [
+            "architecture",
+            "security",
+            "performance"
+          ],
           "gate": "FEASIBILITY_MATRIX reaches state 'frozen'"
         },
         {
@@ -105,7 +120,6 @@
         }
       ]
     },
-
     "detailed_project_overview": {
       "description": "Detailed overview: bypass exploratory Q&A. Validate the overview, run technical-only feasibility (stack is still derived, never assumed), then proceed directly to Architecture and Specification.",
       "steps": [
@@ -125,7 +139,9 @@
         {
           "id": "D3",
           "capability": "review",
-          "reviewers": ["product"],
+          "reviewers": [
+            "product"
+          ],
           "gate": "PRODUCT_OVERVIEW reaches state 'approved'",
           "detail": "Single-domain confirmation review; no exploratory Q&A."
         },
@@ -134,13 +150,19 @@
           "capability": "brainstorm",
           "action": "technical_alignment_only",
           "template": "templates/FEASIBILITY_MATRIX.md",
-          "config": { "evaluation_mode": "technical_only" },
+          "config": {
+            "evaluation_mode": "technical_only"
+          },
           "detail": "Stack evaluation is never skipped - the org has no default stack. Scope is strictly language/framework/infrastructure; product questions are out of bounds on this route."
         },
         {
           "id": "D5",
           "capability": "review",
-          "reviewers": ["architecture", "security", "performance"],
+          "reviewers": [
+            "architecture",
+            "security",
+            "performance"
+          ],
           "gate": "FEASIBILITY_MATRIX reaches state 'frozen'"
         },
         {
@@ -151,7 +173,6 @@
       ]
     }
   },
-
   "phases": {
     "architecture_and_specification": {
       "entry_condition": "FEASIBILITY_MATRIX state == 'frozen' AND PRODUCT_OVERVIEW state in ['approved','frozen']",
@@ -170,7 +191,12 @@
         {
           "id": "A3",
           "capability": "review",
-          "reviewers": ["architecture", "security", "performance", "quality"],
+          "reviewers": [
+            "architecture",
+            "security",
+            "performance",
+            "quality"
+          ],
           "gate": "ARCHITECTURE_SPEC reaches state 'frozen'",
           "on_reviewer_conflict": {
             "action": "instantiate_template",
@@ -187,16 +213,84 @@
     },
     "contracts_and_implementation_strategy": {
       "entry_condition": "ARCHITECTURE_SPEC state == 'frozen'",
-      "description": "Contracts (OpenAPI, schemas, events) and implementation strategy per ARCHITECTURE_SPEC sections 7-8. Project-specific templates derived at this point.",
-      "exit": "When contracts and implementation strategy are frozen, the Harness STOPS and reports 'implementation-ready' to the user. It does not proceed."
+      "description": "Contracts (OpenAPI, schemas, events) and implementation strategy per ARCHITECTURE_SPEC sections 7-8. Project-specific templates derived at this point. AIP-aeom-core-007/008 add three build-loop artifacts produced here: the acceptance suite (ACC + acceptance.json), the build binding (.aeom/build.json, the machine-readable half of SPECIFICATION §5), and the external reality manifest (.aeom/external_deps.json with REAL captured fixtures).",
+      "exit": "When contracts and implementation strategy are frozen, the Harness STOPS and reports 'implementation-ready' to the user. It does not proceed.",
+      "steps": [
+        {
+          "id": "C1",
+          "capability": "produce",
+          "template": "templates/CONTRACT.md",
+          "detail": "One contract per AS §7 row; §7 External Reality Binding filled for every external call."
+        },
+        {
+          "id": "C2",
+          "capability": "spike",
+          "detail": "Capture a REAL response for every external endpoint (check_fixtures.py capture, or a spike script for RPC/WS) into fixtures/external/; declare it in .aeom/external_deps.json. Gate: check_fixtures.py validate green."
+        },
+        {
+          "id": "C3",
+          "capability": "produce",
+          "template": "templates/ACCEPTANCE_SUITE.md",
+          "detail": "acceptance.py init, then write every item: functional, ui_state, error_state/empty_state, interaction side-effects, live items, property items for contract invariants. acceptance.py validate + seal.",
+          "reviewers": [
+            "product",
+            "quality",
+            "ux"
+          ]
+        },
+        {
+          "id": "C4",
+          "capability": "produce",
+          "template": "templates/SPECIFICATION.md",
+          "detail": "Implementation strategy; slice 0 is the walking skeleton; every slice lists its acceptance item ids. Bind .aeom/build.json (templates/build.json) with no TODOs."
+        },
+        {
+          "id": "C5",
+          "action": "gate",
+          "detail": "build_session.py readiness must be green. Then STOP and report 'implementation-ready'."
+        }
+      ]
     },
     "implementation": {
-      "entry_condition": "EXPLICIT_USER_INITIATION - this phase is never entered autonomously, regardless of how green the gates are. Preconditions the Harness verifies before accepting the user's go: all depends_on artifacts frozen+, contracts machine-validatable, every quality-attribute scenario has an executable check, implementation strategy frozen.",
+      "entry_condition": "EXPLICIT_USER_INITIATION - this phase is never entered autonomously, regardless of how green the gates are. Preconditions the Harness verifies before accepting the user's go: all depends_on artifacts frozen+, contracts machine-validatable, every quality-attribute scenario has an executable check, implementation strategy frozen. AIP-aeom-core-007/008: computed by `build_session.py readiness` (frozen ACC that validates, build.json without TODOs, real fixtures).",
       "description": "Realize frozen knowledge as software. Model tiering applies per governance_rules.json#model_tiering: cost-efficient models are permitted here because deterministic gates now carry the correctness burden. Mid-implementation discoveries pause the loop and escalate per playbooks/discover.md.",
-      "note": "Rationale: separating spec-building from implementation is both a governance gate (Knowledge Before Code gets a human checkpoint) and a cost structure (expensive reasoning upstream where ambiguity lives, cheap execution downstream where gates are deterministic)."
+      "note": "Rationale: separating spec-building from implementation is both a governance gate (Knowledge Before Code gets a human checkpoint) and a cost structure (expensive reasoning upstream where ambiguity lives, cheap execution downstream where gates are deterministic).",
+      "steps": [
+        {
+          "id": "I0",
+          "action": "readiness",
+          "detail": "build_session.py readiness; if the project predates AIP-007, retrofit_project.py first and finish the C2–C4 knowledge work (knowledge-phase model)."
+        },
+        {
+          "id": "I1",
+          "action": "session_start",
+          "detail": "build_session.py start: init, smoke, orientation. A red smoke is the first task."
+        },
+        {
+          "id": "I2",
+          "capability": "implement",
+          "playbook": "playbooks/implement.md",
+          "detail": "Slice 0 walking skeleton, then one capability at a time: sprint contract -> fresh implementer subagent (TDD red-first) -> spec-compliance review -> code-quality review -> build_gate capability."
+        },
+        {
+          "id": "I3",
+          "capability": "evaluate",
+          "playbook": "playbooks/evaluate.md",
+          "detail": "Independent evaluator exercises the running app against the capability's acceptance items; verdicts via acceptance.py mark with evidence. Failures return to I2 with the evaluator's report."
+        },
+        {
+          "id": "I4",
+          "action": "gate",
+          "detail": "After the last capability: build_gate --stage done (mutation, live, all must items incl. live). Then check_transition implementation_complete / verification_passed with the gate evidence."
+        },
+        {
+          "id": "I5",
+          "action": "session_end",
+          "detail": "build_session.py end --note (refuses a red gate without --red-ack). Metrics: report_metrics.py --save."
+        }
+      ]
     }
   },
-
   "global_rules": [
     "No step may write to an artifact whose state forbids it per schemas/artifact_state_machine.json.",
     "Any capability may raise a Discovery at any time (templates/DISCOVERY_LOG.md); a blocking Discovery pauses the affected step until governance triage.",

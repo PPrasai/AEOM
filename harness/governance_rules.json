@@ -1,8 +1,7 @@
 {
   "$id": "aeom/harness/governance_rules.json",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Governance: specialized reviewer constraints, risk classification, approval authority, and trade-off resolution. Control is proportional to risk; routine engineering stays autonomous.",
-
   "reviewers": {
     "common_constraints": [
       "Reviewers examine artifacts strictly from their own domain; out-of-domain findings are forwarded to the owning reviewer, never ruled on.",
@@ -12,40 +11,128 @@
     ],
     "domains": {
       "product": {
-        "focus": ["completeness", "business_value", "user_experience_outcomes", "acceptance_criteria"],
-        "reviews_artifact_types": ["vision", "product_overview", "feasibility_matrix", "architecture_spec", "specification"],
-        "deterministic_precursors": ["frontmatter_lint", "required_section_check"]
+        "focus": [
+          "completeness",
+          "business_value",
+          "user_experience_outcomes",
+          "acceptance_criteria"
+        ],
+        "reviews_artifact_types": [
+          "vision",
+          "product_overview",
+          "feasibility_matrix",
+          "architecture_spec",
+          "specification",
+          "acceptance_suite"
+        ],
+        "deterministic_precursors": [
+          "frontmatter_lint",
+          "required_section_check"
+        ]
       },
       "architecture": {
-        "focus": ["scalability", "maintainability", "modularity", "dependency_direction", "abstraction_quality"],
-        "reviews_artifact_types": ["feasibility_matrix", "architecture_spec", "specification", "contract", "trade_off_record"],
-        "deterministic_precursors": ["schema_validation", "dependency_rule_check"]
+        "focus": [
+          "scalability",
+          "maintainability",
+          "modularity",
+          "dependency_direction",
+          "abstraction_quality"
+        ],
+        "reviews_artifact_types": [
+          "vision",
+          "feasibility_matrix",
+          "architecture_spec",
+          "specification",
+          "contract",
+          "trade_off_record"
+        ],
+        "deterministic_precursors": [
+          "schema_validation",
+          "dependency_rule_check"
+        ]
       },
       "quality": {
-        "focus": ["correctness", "testability", "regression_risk", "implementation_quality"],
-        "reviews_artifact_types": ["architecture_spec", "specification", "contract", "implementation", "spike_report"],
-        "deterministic_precursors": ["test_suite", "linters", "static_analysis", "coverage_check"]
+        "focus": [
+          "correctness",
+          "testability",
+          "regression_risk",
+          "implementation_quality"
+        ],
+        "reviews_artifact_types": [
+          "architecture_spec",
+          "specification",
+          "contract",
+          "implementation",
+          "spike_report",
+          "acceptance_suite"
+        ],
+        "deterministic_precursors": [
+          "test_suite",
+          "linters",
+          "static_analysis",
+          "coverage_check"
+        ]
       },
       "security": {
-        "focus": ["authentication", "authorization", "attack_surface", "data_protection"],
-        "reviews_artifact_types": ["feasibility_matrix", "architecture_spec", "specification", "contract", "implementation"],
-        "deterministic_precursors": ["security_scanners", "dependency_audit", "secret_detection"],
+        "focus": [
+          "authentication",
+          "authorization",
+          "attack_surface",
+          "data_protection"
+        ],
+        "reviews_artifact_types": [
+          "feasibility_matrix",
+          "architecture_spec",
+          "specification",
+          "contract",
+          "implementation"
+        ],
+        "deterministic_precursors": [
+          "security_scanners",
+          "dependency_audit",
+          "secret_detection"
+        ],
         "note": "Per AEOM: deterministic tooling executes before reasoning, without exception."
       },
       "performance": {
-        "focus": ["algorithmic_complexity", "memory", "latency", "indexing", "caching"],
-        "reviews_artifact_types": ["feasibility_matrix", "architecture_spec", "specification", "implementation", "spike_report"],
-        "deterministic_precursors": ["benchmarks", "load_tests"],
+        "focus": [
+          "algorithmic_complexity",
+          "memory",
+          "latency",
+          "indexing",
+          "caching"
+        ],
+        "reviews_artifact_types": [
+          "feasibility_matrix",
+          "architecture_spec",
+          "specification",
+          "implementation",
+          "spike_report"
+        ],
+        "deterministic_precursors": [
+          "benchmarks",
+          "load_tests"
+        ],
         "note": "Performance verdicts on 'high' tier require [E1] evidence; reasoning alone cannot block or approve."
       },
       "ux": {
-        "focus": ["usability", "accessibility", "interaction_consistency"],
-        "reviews_artifact_types": ["product_overview", "specification", "implementation"],
-        "deterministic_precursors": ["accessibility_scanners"]
+        "focus": [
+          "usability",
+          "accessibility",
+          "interaction_consistency"
+        ],
+        "reviews_artifact_types": [
+          "product_overview",
+          "specification",
+          "implementation",
+          "acceptance_suite"
+        ],
+        "deterministic_precursors": [
+          "accessibility_scanners"
+        ]
       }
     }
   },
-
   "risk_classification": {
     "description": "Three tiers. Classification is rule-based first; unmatched changes default to 'medium', and any single 'high' signal forces 'high'. Reasoning engines may raise a tier, never lower one.",
     "tiers": {
@@ -76,8 +163,12 @@
           "unclassified_changes_default"
         ],
         "controls": {
-          "approvals_required": ["most_relevant_domain_reviewer"],
-          "deterministic_gates": ["all_domain_precursors_pass"],
+          "approvals_required": [
+            "most_relevant_domain_reviewer"
+          ],
+          "deterministic_gates": [
+            "all_domain_precursors_pass"
+          ],
           "human_required": false
         }
       },
@@ -96,37 +187,69 @@
           "aeom_improvement_proposals"
         ],
         "controls": {
-          "approvals_required": ["architecture", "all_impacted_domain_reviewers", "named_human_owner"],
-          "deterministic_gates": ["all_domain_precursors_pass"],
+          "approvals_required": [
+            "architecture",
+            "all_impacted_domain_reviewers",
+            "named_human_owner"
+          ],
+          "deterministic_gates": [
+            "all_domain_precursors_pass"
+          ],
           "human_required": true,
           "note": "No reasoning engine may approve a high-tier change. Hard block means: work does not proceed, timeout does not release it."
         }
       }
     }
   },
-
   "state_transition_authority": {
     "description": "Who may authorize governed transitions in schemas/artifact_state_machine.json, by artifact risk tier.",
     "approved_to_frozen": {
-      "low": ["harness_auto_on_green_validation"],
-      "medium": ["most_relevant_domain_reviewer"],
-      "high": ["named_human_owner_plus_architecture_reviewer", "planning_mode_actor_when_autonomous_planning_enabled_and_type_in_scope"]
+      "low": [
+        "harness_auto_on_green_validation"
+      ],
+      "medium": [
+        "most_relevant_domain_reviewer"
+      ],
+      "high": [
+        "named_human_owner_plus_architecture_reviewer",
+        "planning_mode_actor_when_autonomous_planning_enabled_and_type_in_scope"
+      ]
     },
     "change_requested_approval": {
-      "low": ["harness_auto_with_ledger_entry"],
-      "medium": ["most_relevant_domain_reviewer"],
-      "high": ["named_human_owner_plus_all_impacted_reviewers"]
+      "low": [
+        "harness_auto_with_ledger_entry"
+      ],
+      "medium": [
+        "most_relevant_domain_reviewer"
+      ],
+      "high": [
+        "named_human_owner_plus_all_impacted_reviewers"
+      ]
     },
     "implemented_to_verified": {
-      "all_tiers": ["deterministic_validation_only"],
+      "all_tiers": [
+        "deterministic_validation_only"
+      ],
       "note": "Verification is never granted by opinion. If no deterministic check exists, one must be created or the artifact cannot reach 'verified'."
     }
   },
-
   "autonomous_planning": {
     "enabled": true,
     "adopted_by": "named_human_owner (Parikshit) — owner policy: this workspace is under active self-improvement, so knowledge-phase evolution does not gate on per-artifact human approval",
-    "scope": ["product_overview", "feasibility_matrix", "architecture_spec", "contract", "specification", "trade_off_record", "spike_report"],
+    "scope": [
+      "product_overview",
+      "feasibility_matrix",
+      "architecture_spec",
+      "contract",
+      "specification",
+      "trade_off_record",
+      "spike_report",
+      "vision",
+      "acceptance_suite"
+    ],
+    "scope_conditions": {
+      "vision": "AIP-aeom-core-005: autonomous freeze of a vision is valid ONLY when the ingested source document carries an explicit owner approval stamp (e.g. 'v1.0 — Final. Approved baseline'), cited as [E2] evidence in the freeze ledger entry. A vision authored or materially restructured by the reasoning engine never qualifies — that freeze belongs to the named human owner."
+    },
     "human_gate": "implementation_initiation",
     "preserved_invariants": [
       "Implementation remains explicitly user-initiated (workflow_routing.json#phases.implementation).",
@@ -137,7 +260,6 @@
     ],
     "note": "When enabled, a planning-mode actor may authorize approved_to_frozen for in-scope artifact types on the owner's standing authorization; the sole human checkpoint is implementation initiation. Set enabled=false to revert to per-freeze human approval."
   },
-
   "trade_off_resolution": {
     "trigger": "Two or more reviewers issue conflicting recommendations on the same artifact section, or a Produce step escalates a decision with material downsides on all options.",
     "procedure": [
@@ -158,18 +280,15 @@
       "The option with deterministic verifiability outranks the one requiring ongoing judgement."
     ]
   },
-
   "discovery_governance": {
     "blocking_discovery": "Pauses the affected implementation loop immediately; triage within one business day; resume only when the impacted artifact's change_requested cycle completes or governance explicitly accepts the risk in the ledger.",
     "non_blocking_discovery": "Logged and batched; reviewed at next artifact review of the impacted artifact."
   },
-
   "spike_governance": {
     "commissioning": "Requires a falsifiable question and a time_box in SPIKE_REPORT front-matter; absent either, the Harness refuses to start the spike.",
     "budget": "Spikes are low-tier while inside their time box. Extending a time box once is medium-tier; twice is high-tier.",
     "disposal": "Spike code is deleted after report freeze; merging spike code into implementation is a high-tier violation."
   },
-
   "review_calibration": {
     "rationale": "All specialized reviewer personas may run on the same reasoning engine and therefore correlate in their blind spots. Deterministic precursors bound this risk; they do not eliminate it. Calibration keeps humans measuring the review system itself.",
     "requirements": [
@@ -178,12 +297,18 @@
       "Where a second model family is available, run high-tier reviews on both and diff the findings; disagreements are treated as findings themselves."
     ]
   },
-
   "model_tiering": {
     "principle": "Spend model capability where ambiguity lives. Knowledge-building is ambiguity-heavy and error-amplifying (a wrong frozen artifact corrupts everything downstream). Implementation against frozen artifacts with executable verification is ambiguity-poor: deterministic gates catch most implementation errors cheaply.",
     "knowledge_phase": {
       "model_class": "highest_available",
-      "covers": ["brainstorm_qa", "produce (PO/FM/AS/specs/contracts)", "all specialized reviews", "trade_off_steel_manning", "discovery_triage", "spike design and conclusions"]
+      "covers": [
+        "brainstorm_qa",
+        "produce (PO/FM/AS/specs/contracts)",
+        "all specialized reviews",
+        "trade_off_steel_manning",
+        "discovery_triage",
+        "spike design and conclusions"
+      ]
     },
     "implementation_phase": {
       "model_class": "cost_efficient_permitted",
@@ -191,20 +316,54 @@
         "all depends_on artifacts state == frozen (or later)",
         "contracts machine-validatable (OpenAPI/schema checks executable)",
         "every quality-attribute scenario has an executable verification check",
-        "explicit user initiation of the implementation phase (see workflow_routing.json global rules)"
+        "explicit user initiation of the implementation phase (see workflow_routing.json global rules)",
+        "AIP-aeom-core-007: a frozen acceptance suite that validates (acceptance.py) — every PO capability covered, error/empty-state and live items present",
+        "AIP-aeom-core-007: a schema-valid .aeom/build.json with no TODO commands (the toolchain binding)",
+        "AIP-aeom-core-008: external_deps.json whose fixtures are real captures (check_fixtures.py)",
+        "All of the above are computed by build_session.py readiness, which /start-implementation runs first"
       ],
       "escalation_triggers": [
         "a Discovery is logged (triage returns to knowledge-phase model class or human)",
         "a Trade-off Record is opened",
         "any high-tier change_requested",
-        "the same verification check fails 3 consecutive fix attempts"
-      ]
+        "the same verification check fails 3 consecutive fix attempts",
+        "the evaluator fails the same acceptance item 3 times (acceptance.py prints ESCALATE)",
+        "the Stop gate stays red after 3 blocks (stop-gate-red evidence written)"
+      ],
+      "roles": {
+        "implementer": "cost_efficient_permitted — a FRESH subagent per capability (no context drift), TDD red-first, follows playbooks/implement.md",
+        "spec_compliance_reviewer": "knowledge_phase class — fresh context; checks the diff against the sprint contract and acceptance items: everything required is there, nothing extra",
+        "code_quality_reviewer": "knowledge_phase class — fresh context; checks against stack gotcha packs (build.json#stack_packs) and contracts",
+        "evaluator": "knowledge_phase class — fresh context, cannot edit product code or tests; uses the running app like a user per playbooks/evaluate.md; the only actor that records acceptance verdicts"
+      }
     },
-    "never_delegated_below_knowledge_class": ["risk tier classification", "guard attestation for high tier", "freeze approvals", "TOR resolution proposals"]
+    "never_delegated_below_knowledge_class": [
+      "risk tier classification",
+      "guard attestation for high tier",
+      "freeze approvals",
+      "TOR resolution proposals",
+      "acceptance verdicts (evaluator)",
+      "spec-compliance and code-quality review of implementation"
+    ],
+    "evaluator_principle": "AIP-aeom-core-007 [E2: Anthropic, 'Harness design for long-running application development', 2026]: a model grading its own work is lenient; a separate evaluator is easier to make skeptical than a generator is to make self-critical. Spend the strong model on judging, not only on planning."
   },
-
   "project_profiles": {
     "defined_in": "harness/project_profiles.json",
     "rule": "Profiles relax ceremony (reviewer count, spike thresholds, discovery cadence) proportional to blast radius. They NEVER relax: evidence tagging, state-machine enforcement, ledger integrity, high-tier governance, or Discovery logging."
+  },
+  "enforcement": {
+    "adopted_by": "AIP-aeom-core-006",
+    "principle": "Deterministic Truth Before Reasoning applies to the harness's own rules: what CLAUDE.md asks, hooks and scripts enforce.",
+    "layers": {
+      "hooks": "aeom/hooks/aeom_hook.py via Claude Code hooks installed by scripts/install_workspace.py (live pointers, no copies). PreToolUse denies ledger edits, edits to frozen artifacts, hand state changes, edits to a frozen acceptance suite, hand-written harness evidence, and — during an active build session — edits to locked paths, build.json, external_deps.json and aeom/. PostToolUse lints artifacts and runs fast checks after code edits. Stop refuses to end a build turn on a red gate (3 attempts, then escalation).",
+      "scripts": "check_transition.py, acceptance.py, build_gate.py, build_session.py, check_fixtures.py re-check the same rules at every transition, so surfaces without hooks are still governed."
+    },
+    "failure_policy": "hooks fail OPEN (logged to <workspace>/.claude/aeom-hook-errors.log); scripts fail CLOSED.",
+    "known_limits": "Bash write detection is pattern-based (best effort). Hooks run only in Claude Code sessions that load the workspace/project settings."
+  },
+  "gotcha_governance": {
+    "adopted_by": "AIP-aeom-core-007",
+    "rule": "When a discovery freezes with a generalizable lesson, the harness appends it to knowledge/gotchas/<pack>.md as one line citing the DIS id ([E1]). This is a low-tier knowledge addition (auto-approve, ledger-free like the generated index); changing a pack's rules or deleting lines is an AIP.",
+    "consumers": "implementer and code_quality_reviewer read every pack named in build.json#stack_packs; Discovery A2 gap analysis scans all packs."
   }
 }

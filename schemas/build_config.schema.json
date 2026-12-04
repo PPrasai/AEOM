@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aeom/schemas/build_config.schema.json",
+  "title": "AEOM build binding (<project>/.aeom/build.json)",
+  "description": "AIP-aeom-core-006/007. The machine-readable binding between frozen knowledge and the toolchain: how to start the app, what checks exist, which paths the build agent may never edit. Produced in the contracts phase alongside SPECIFICATION §5; read by build_gate.py, build_session.py and the hooks.",
+  "type": "object",
+  "required": ["project_root", "init", "smoke", "checks"],
+  "additionalProperties": false,
+  "properties": {
+    "project_root": {"type": "string", "description": "Directory (relative to the project folder) where commands run. '.' or 'src' or 'apps/web'."},
+    "init": {"type": "string", "description": "Command that brings the app up for testing (e.g. 'bash init.sh'). Must return once the app is reachable; long-running servers must be backgrounded by the script."},
+    "smoke": {"type": "string", "description": "Fast end-to-end check run at every session start, before any new work (catches a broken tree left by the previous session)."},
+    "base_url": {"type": "string"},
+    "checks": {
+      "type": "object",
+      "required": ["fast", "full"],
+      "additionalProperties": false,
+      "properties": {
+        "fast": {"$ref": "#/$defs/checkList", "description": "Seconds, not minutes. Run after every code edit (PostToolUse hook) — typecheck, lint."},
+        "full": {"$ref": "#/$defs/checkList", "description": "Unit + integration + e2e. Run by the Stop hook and before any capability is claimed."},
+        "mutation": {"$ref": "#/$defs/checkList", "description": "Mutation testing on core logic; the tool's own break threshold must make the command exit non-zero below the floor."},
+        "property": {"$ref": "#/$defs/checkList", "description": "Property-based test suites for contract invariants."},
+        "live": {"$ref": "#/$defs/checkList", "description": "Checks that hit the REAL external services (no mocks). Required green at stage 'done' when external_deps lists any service."},
+        "contract": {"$ref": "#/$defs/checkList", "description": "Contract checks: fixture replay through runtime schemas, OpenAPI fuzzing (e.g. schemathesis), generated-client compile."}
+      }
+    },
+    "fast_check_globs": {"type": "array", "items": {"type": "string"}, "description": "Edits matching these globs (relative to project folder) trigger the fast checks. Default: src/**, apps/**, packages/**."},
+    "post_edit_checks": {"enum": ["fast", "none"], "default": "fast"},
+    "stop_stage": {"enum": ["fast", "full"], "default": "full", "description": "Which stage the Stop hook requires green before the agent may end its turn during an active build session."},
+    "locked_paths": {"type": "array", "items": {"type": "string"}, "description": "Globs (relative to project folder) the build agent may not edit during a build session: acceptance tests, fixtures captured from reality, contracts' generated artifacts."},
+    "e2e_budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "console_errors": {"type": "integer", "minimum": 0, "default": 0},
+        "failed_requests": {"type": "integer", "minimum": 0, "default": 0}
+      }
+    },
+    "stack_packs": {"type": "array", "items": {"type": "string"}, "description": "Names of knowledge/gotchas/<name>.md packs the implementer and the code-quality reviewer must read."},
+    "timeouts_s": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}}
+  },
+  "$defs": {
+    "checkList": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "cmd"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$"},
+          "cmd": {"type": "string", "minLength": 1},
+          "timeout_s": {"type": "integer", "minimum": 1},
+          "cwd": {"type": "string", "description": "Override project_root for this check (relative to project folder)."},
+          "covers": {"type": "array", "items": {"type": "string"}, "description": "Globs (relative to project folder) of the test files this check runs. At --stage done, an acceptance item whose `check` names a file matched here, by a check that passed in the same run, is re-proven by that run and not counted stale (DIS-gymkhata-009 F-7)."}
+        }
+      }
+    }
+  }
+}

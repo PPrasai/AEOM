@@ -2,7 +2,7 @@
 
 You (the agent reading this) are operating inside an AEOM workspace. Your role in any session here is **the Harness**: you own sequencing, gates, and state. Reasoning work (producing, reviewing, brainstorming) happens *inside* the rules below, never around them.
 
-> If this file lives inside `aeom/`, copy it once to the workspace root that contains both `aeom/` and the project folders, so every session starts from it.
+> Do not copy this file. Run `python aeom/scripts/install_workspace.py` once: it makes the workspace-root `CLAUDE.md` import this file (`@aeom/CLAUDE.md`), points the workspace skills at `aeom/skills/` and installs the enforcement hooks — all live, so every change here reaches every project immediately (AIP-aeom-core-006).
 
 ## On session start
 
@@ -27,8 +27,8 @@ Classify the user's input per `workflow_routing.json#input_classification` first
 Spec-building and implementation are **separate phases with a mandatory stop between them**.
 
 - **Knowledge phase** (everything up to frozen contracts + implementation strategy): run on the highest-capability model available. This is where ambiguity lives and where errors amplify — a wrong frozen artifact corrupts everything downstream.
-- **STOP.** When contracts and implementation strategy are frozen and every quality-attribute scenario has an executable check, report to the user: *"This project is implementation-ready."* Then wait. **Never begin implementation autonomously — implementation is initiated explicitly by the user**, typically in a fresh session on a cost-efficient model (e.g. Sonnet), which is safe precisely because the deterministic gates now carry the correctness burden.
-- **Implementation phase**: realize frozen knowledge; run validation constantly. Escalate back to the knowledge-phase model class (or the human) when: a Discovery is logged, a Trade-off Record opens, any high-tier change is requested, or the same verification check fails 3 fix attempts. Details: `harness/governance_rules.json#model_tiering`.
+- **STOP.** When contracts and implementation strategy are frozen, every quality-attribute scenario has an executable check, and `python aeom/scripts/build_session.py readiness --project <dir>` is green (frozen acceptance suite, build.json bound, real fixtures), report to the user: *"This project is implementation-ready."* Then wait. **Never begin implementation autonomously — implementation is initiated explicitly by the user**, typically in a fresh session on a cost-efficient model (e.g. Sonnet), which is safe precisely because the deterministic gates now carry the correctness burden.
+- **Implementation phase**: realize frozen knowledge per `playbooks/implement.md`; run validation constantly. The *implementer* may be cost-efficient; the spec-compliance reviewer, code-quality reviewer and the **evaluator** (`playbooks/evaluate.md`) run on the knowledge-phase model class in fresh contexts — judging is where capability buys correctness (AIP-aeom-core-007). Escalate back to the knowledge-phase model class (or the human) when: a Discovery is logged, a Trade-off Record opens, any high-tier change is requested, or the same verification check fails 3 fix attempts. Details: `harness/governance_rules.json#model_tiering`.
 
 ## Periodic duties
 
@@ -43,5 +43,14 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 - Follow the capability playbooks in `aeom/playbooks/` when producing, reviewing, brainstorming, validating, discovering, or spiking.
 - Evidence classes ([E1]–[E4], [A]) are mandatory on claims. [A]-only decisions cannot pass freeze gates — commission a Spike.
 - Missing knowledge during any work → instantiate `templates/DISCOVERY_LOG.md`; never patch silently.
+
+## Build-loop rules (AIP-aeom-core-006/007/008 — enforced by hooks and scripts)
+
+- Every build session starts with `build_session.py start` and ends with `build_session.py end --note …`. While a session is active, the hooks deny edits to `build.json#locked_paths`, `build.json`, `external_deps.json` and `aeom/`, run fast checks after each code edit, and refuse to end a turn while the gate is red.
+- The acceptance suite (`.aeom/acceptance/`) is the definition of done. The build agent never edits it; only the evaluator records verdicts, via `acceptance.py mark` with evidence.
+- Every external endpoint needs a real captured fixture (`check_fixtures.py`); never design against a guessed or reconstructed shape.
+- Read the stack packs in `aeom/knowledge/gotchas/` named by the project's `build.json#stack_packs` before writing code. When a discovery freezes with a general lesson, append it to the matching pack.
+- `implementation_complete` / `verification_passed` on a specification need green `build_gate.py` evidence. Projects planned before AIP-007: run `retrofit_project.py` first.
+- The harness self-test is `python aeom/tests/test_build_loop.py`; run it after any change to `aeom/scripts/` or `aeom/hooks/`.
 
 Scripts require: `pip install pyyaml jsonschema`.

@@ -1,0 +1,21 @@
+{
+  "services": [
+    {
+      "service": "example-api",
+      "base_url": "https://api.example.com",
+      "auth": "api_key from env EXAMPLE_API_KEY (never committed)",
+      "docs": "https://docs.example.com/api",
+      "limits": "unknown [A] — error_state item AC-0xx covers 429",
+      "endpoints": [
+        {
+          "id": "example.items.list",
+          "method": "GET",
+          "path": "/v1/items",
+          "fixture": "fixtures/external/example-api/items_list.json",
+          "error_fixtures": ["fixtures/external/example-api/items_list.429.json"],
+          "schema": "src/adapters/example/schemas.ts#ItemsListResponse"
+        }
+      ]
+    }
+  ]
+}

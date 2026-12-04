@@ -8,6 +8,9 @@ Scans <workspace> (default: parent of aeom/) for */.aeom/ledger.json. Computes,
 per project and aggregate:
     post_freeze_discovery_rate, review_escape_rate, rework_ratio,
     time_to_freeze_days (median), evidence_quality_share, assumption_residue
+and the build-quality metrics of AIP-aeom-core-007:
+    evaluator_first_pass_rate, acceptance_must_passing_share, escaped_defects,
+    stop_gate_escalations, discovery_root_causes
 
 --save writes the report to <project>/.aeom/metrics/<utc-date>.json.
 Exit code: 0 (reporting tool — thresholds are judged by governance, not here).
@@ -27,6 +30,54 @@ import aeom_lib as lib
 
 TAG_RE = re.compile(r"\[(E[1-4]|A)\]")
 FROZEN_PLUS = {"frozen", "implemented", "verified", "superseded"}
+
+
+BUILD_KEYS = ["evaluator_first_pass_rate", "acceptance_must_passing_share", "escaped_defects",
+              "stop_gate_escalations", "discovery_root_causes"]
+
+
+def build_metrics(aeom_dir: Path) -> dict:
+    """AIP-aeom-core-007 build-quality metrics. None where the data does not exist yet."""
+    out: dict = {k: None for k in BUILD_KEYS}
+    log = aeom_dir / "evidence" / "acceptance_log.jsonl"
+    if log.exists():
+        first: dict[str, str] = {}
+        for line in log.read_text(encoding="utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            first.setdefault(rec["item"], rec["verdict"])
+        if first:
+            out["evaluator_first_pass_rate"] = round(sum(v == "pass" for v in first.values()) / len(first), 3)
+    for acc in aeom_dir.rglob("acceptance.json"):
+        try:
+            suite = lib.load_json(acc)
+            must = [i["id"] for i in suite.get("items", []) if i.get("priority") == "must"]
+            if must:
+                ok = sum(bool(suite.get("status", {}).get(i, {}).get("passes")) for i in must)
+                out["acceptance_must_passing_share"] = round(ok / len(must), 3)
+        except Exception:  # noqa: BLE001
+            pass
+    causes: dict[str, int] = {}
+    escaped = 0
+    for md in aeom_dir.rglob("*.md"):
+        try:
+            fm, _, _ = lib.split_frontmatter(md.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        if fm and fm.get("artifact_type") == "discovery":
+            rc = fm.get("root_cause") or "unclassified"
+            causes[rc] = causes.get(rc, 0) + 1
+            if fm.get("found_by") in {"owner", "production"}:
+                escaped += 1
+    if causes:
+        out["discovery_root_causes"] = dict(sorted(causes.items()))
+        out["escaped_defects"] = escaped
+    ev = aeom_dir / "evidence"
+    if ev.exists():
+        out["stop_gate_escalations"] = len(list(ev.glob("stop-gate-red-*.json")))
+    return out
 
 
 def project_metrics(aeom_dir: Path) -> dict:
@@ -77,7 +128,10 @@ def project_metrics(aeom_dir: Path) -> dict:
     total_tags = sum(tag_counts.values())
     e12 = tag_counts["E1"] + tag_counts["E2"]
 
+    build = build_metrics(aeom_dir)
+
     return {
+        **build,
         "project": ledger["project"],
         "artifacts_tracked": len(first_seen),
         "post_freeze_discovery_rate": round(n_change_req / len(frozen_ids), 3) if frozen_ids else None,
@@ -122,7 +176,8 @@ def main() -> int:
         for r in reports:
             print(f"\nProject: {r['project']}  ({r['artifacts_tracked']} artifacts)")
             for k in ["post_freeze_discovery_rate", "review_escape_rate", "rework_ratio",
-                      "time_to_freeze_days_median", "evidence_quality_share", "assumption_residue"]:
+                      "time_to_freeze_days_median", "evidence_quality_share", "assumption_residue",
+                      *BUILD_KEYS]:
                 v = r[k]
                 print(f"  {k:32s} {'n/a' if v is None else v}")
         print("\n(Interpretation and action rules: harness/metrics.json)")
