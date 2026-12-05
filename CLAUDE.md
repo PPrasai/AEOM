@@ -17,8 +17,10 @@ You (the agent reading this) are operating inside an AEOM workspace. Your role i
 ## Starting a new project
 
 ```
-python aeom/scripts/init_project.py "<Project Name>" --route vision|overview --profile lightweight|standard|full --owner "<name>"
+python aeom/scripts/init_project.py "<Project Name>" --route vision|overview --profile lightweight|standard|full --owner "<name>" [--ui web|none] [--ui-traits pwa,offline]
 ```
+
+A project with a user interface (`--ui web`, the default) inherits the UI quality baseline `aeom/knowledge/baselines/ui-quality.md` (AIP-aeom-core-010). Its Required items must be covered in the Architecture Spec §5, and its Offered items are put to the owner during Brainstorm.
 
 Classify the user's input per `workflow_routing.json#input_classification` first: broad vision → `--route vision` (Brainstorm Q&A → Feasibility Matrix gate); detailed overview → `--route overview` (bypass exploratory Q&A, technical-only feasibility). If unsure, ask the user — that is the defined fallback. Recommend a profile using `project_profiles.json#selection`, but the human owner chooses it.
 
@@ -34,6 +36,10 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 
 - After each milestone: `python aeom/scripts/report_metrics.py --save` and review against `harness/metrics.json` action rules.
 - After any artifact freezes: `python aeom/scripts/build_knowledge_index.py` so future projects can find it. Consult `aeom/knowledge/INDEX.md` during brainstorming and review — prior trade-offs and spike results are [E3] evidence.
+- **After each milestone on a UI project: harvest** (AIP-aeom-core-010).
+  - Read the judgement calls the owner accepted, the review and evaluator findings, and the owner's own testing notes.
+  - Propose new `knowledge/baselines/ui-quality.json` lines or `knowledge/recipes/` entries, each with its sources.
+  - The owner approves each line before it is appended, with `since` set to the next version. Then run `python aeom/scripts/check_baseline_coverage.py --render`.
 
 ## Hard rules (deterministic tooling enforces these; do not work around it)
 

@@ -2,6 +2,8 @@
 
 Prior projects' build defects, one line each, so the next implementer does not repeat them
 (AIP-aeom-core-007, `governance_rules.json#gotcha_governance`).
+Standards every UI project should meet from the start are not defects; they live in `../baselines/` and are
+read at planning time (AIP-aeom-core-010).
 
 - **Who reads them:** the implementer and the code-quality reviewer read every pack named in the
   project's `.aeom/build.json#stack_packs`; Discovery gap analysis (A2) scans all of them.

@@ -546,6 +546,71 @@ def main() -> int:
               and (legacy / ".aeom" / "PO-demo-001.md").read_text() == before
               and "remaining before /start-implementation" in r.stdout, r.stdout + r.stderr)
 
+        # ---------------- AIP-aeom-core-010: UI quality baseline
+        cbc = str(S / "check_baseline_coverage.py")
+        base = json.loads((AEOM / "knowledge" / "baselines" / "ui-quality.json").read_text(encoding="utf-8"))
+        md = (AEOM / "knowledge" / "baselines" / "ui-quality.md").read_text(encoding="utf-8")
+        check("baseline md lists exactly the json's items",
+              all(f"| {it['id']} |" in md for it in base["items"]) and md.count("| UQ-") == len(base["items"]))
+        bws = ws / "bws"
+        bws.mkdir()
+        bp = make_project(bws)
+        bpj = bp / ".aeom" / "project.json"
+        bas = bp / ".aeom" / "architecture" / "AS-demo-001.md"
+        r = run(cbc, "--project", str(bp))
+        check("a project with no 'ui' (predates AIP-010) is SKIP, not red", r.returncode == 0 and "SKIP" in r.stdout, r.stdout)
+        pj = json.loads(bpj.read_text())
+        bpj.write_text(json.dumps({**pj, "ui": False}))
+        r = run(cbc, "--project", str(bp))
+        check("ui: false is SKIP", r.returncode == 0 and "no user interface" in r.stdout, r.stdout)
+        bpj.write_text(json.dumps({**pj, "ui": {"baseline": 1, "traits": []}}))
+        r = run(cbc, "--project", str(bp))
+        check("ui project with an empty AS §5 fails coverage", r.returncode == 1 and "UQ-01" in r.stdout, r.stdout)
+        std_ids = [ln.split()[0] for ln in run(cbc, "--project", str(bp), "--list").stdout.splitlines()]
+        check("pwa/offline items need their trait", "UQ-24" not in std_ids and "UQ-25" not in std_ids and "UQ-23" in std_ids,
+              str(std_ids))
+        rows = "\n".join(f"| QA-{n:02d} | {i} scenario | | | e2e |" for n, i in enumerate(std_ids, 1) if i != "UQ-06")
+        def write_as(extra_row: str, state: str = "frozen") -> None:
+            bas.write_text(art("AS-demo-001", "architecture_spec", state, ["PO-demo-001"],
+                               f"## 5. Quality Attribute Scenarios\n\n| ID | Attribute | Scenario | Target | Verified by |\n|---|---|---|---|---|\n{rows}\n{extra_row}\n\n## 6. Cross-Cutting Concerns\n"),
+                           encoding="utf-8")
+        write_as("| UQ-06 N/A: internal tool | | | | |")
+        r = run(cbc, "--project", str(bp))
+        check("UQ-06 (themes) N/A without the owner's decision fails", r.returncode == 1 and "UQ-06" in r.stdout, r.stdout)
+        write_as("| UQ-06 N/A: owner decided 2026-12-05, internal tool | | | | |")
+        r = run(cbc, "--project", str(bp))
+        check("every required item covered (UQ-06 N/A by the owner) passes", r.returncode == 0 and "OK:" in r.stdout, r.stdout)
+        bpj.write_text(json.dumps({**pj, "profile": "lightweight", "ui": {"baseline": 1, "traits": ["pwa"]}}))
+        lw_ids = [ln.split()[0] for ln in run(cbc, "--project", str(bp), "--list").stdout.splitlines()]
+        check("lightweight requires only the lightweight subset; pwa trait adds nothing outside it",
+              set(lw_ids) == {it["id"] for it in base["items"] if it["class"] == "required" and it["lightweight"]}, str(lw_ids))
+        sys.path.insert(0, str(S))
+        import check_baseline_coverage as _cbc
+        fake = {"version": 2, "items": [{"id": "UQ-90", "class": "required", "lightweight": True, "since": 2, "rule": "x"},
+                                        {"id": "UQ-91", "class": "required", "lightweight": True, "since": 1, "rule": "y"}]}
+        check("a pinned baseline version does not pick up later items",
+              [i["id"] for i in _cbc.required_items({"profile": "standard"}, {"baseline": 1}, fake)] == ["UQ-91"])
+        # the transition guard
+        bpj.write_text(json.dumps({**pj, "ui": {"baseline": 1, "traits": []}}))
+        bas.write_text(art("AS-demo-001", "architecture_spec", "review", ["PO-demo-001"], "## 5. QA\n\n## 6. X\n"), encoding="utf-8")
+        r = run(str(S / "check_transition.py"), "--artifact", str(bas), "--trigger", "all_reviews_approve",
+                "--actor", "harness", "--dry-run")
+        check("check_transition refuses approving an AS whose §5 misses baseline items",
+              r.returncode != 0 and "UI quality baseline not covered" in (r.stdout + r.stderr), r.stdout + r.stderr)
+        write_as("| UQ-06 | Themes | light, dark, device | AA | axe per theme |", state="review")
+        r = run(str(S / "check_transition.py"), "--artifact", str(bas), "--trigger", "all_reviews_approve",
+                "--actor", "harness", "--dry-run")
+        check("a covered AS passes the baseline guard", "UI quality baseline not covered" not in (r.stdout + r.stderr),
+              r.stdout + r.stderr)
+        # init_project records the ui field
+        r1 = run(str(S / "init_project.py"), "ui-web", "--route", "vision", "--workspace", str(bws), "--ui-traits", "pwa,offline")
+        r2 = run(str(S / "init_project.py"), "ui-none", "--route", "vision", "--workspace", str(bws), "--ui", "none")
+        u1 = json.loads((bws / "ui-web" / ".aeom" / "project.json").read_text()).get("ui") if r1.returncode == 0 else None
+        u2 = json.loads((bws / "ui-none" / ".aeom" / "project.json").read_text()).get("ui", "missing") if r2.returncode == 0 else None
+        check("init_project pins the baseline version and traits, or ui: false",
+              u1 == {"baseline": base["version"], "traits": ["offline", "pwa"]} and u2 is False,
+              f"{u1} {u2} {r1.stdout}{r1.stderr}{r2.stderr}")
+
         # ---------------- optional real capture
         if os.environ.get("AEOM_TEST_NETWORK") == "1":
             (a / "external_deps.json").write_text(json.dumps({"services": [{

@@ -52,6 +52,9 @@ suite_hash: ""             # written by `acceptance.py seal`; never hand-edited
 external services, console/network budgets (build.json#e2e_budgets), and the evidence each
 verdict must leave in `.aeom/evidence/`.>
 
+<UI projects (AIP-aeom-core-010): the baseline sweep in `playbooks/evaluate.md` step 3 runs for each
+capability, and every finding cites its UQ id.>
+
 ## 3. Deferred Capabilities (reason each)
 
 <Mirror of acceptance.json#deferred_capabilities with the owner/evidence behind each deferral,

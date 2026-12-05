@@ -22,7 +22,7 @@ When implementation encounters an undocumented constraint or missing requirement
 3. Governance triages per `governance_rules.json#discovery_governance` (blocking: triage within one business day).
 4. If an upstream frozen artifact is impacted, the Discovery becomes the evidence for its `change_requested` transition.
 5. Resume only when the resume condition in Discovery §5 is met.
-6. **(AIP-aeom-core-007)** Classify `root_cause` and `found_by`. When the discovery freezes, if its §6 lesson generalizes, append one line to the named `aeom/knowledge/gotchas/<pack>.md` citing the DIS id (low-tier, per `governance_rules.json#gotcha_governance`). If it was found by the owner or in production, add the missing acceptance item class to the suite.
+6. **(AIP-aeom-core-007)** Classify `root_cause` and `found_by`. When the discovery freezes, if its §6 lesson generalizes, append one line to the named `aeom/knowledge/gotchas/<pack>.md` citing the DIS id (low-tier, per `governance_rules.json#gotcha_governance`). If it was found by the owner or in production, add the missing acceptance item class to the suite. If the lesson is a general UI standard rather than a defect, propose it as a baseline line instead (harvest step, `knowledge/baselines/README.md`).
 
 ## Rules
 - Never patch around missing knowledge silently — that is AEOM's primary failure mode.

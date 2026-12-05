@@ -241,6 +241,50 @@
       "authority": "state_transition_authority.approved_to_frozen.high: named_human_owner_plus_architecture_reviewer \u2014 owner's explicit instruction 'Please add these improvements to the aeom' [E2]; architecture approval in \u00a75",
       "actor": "Parikshit (session instruction 2026-11-23) + architecture-reviewer",
       "evidence_links": []
+    },
+    {
+      "seq": 21,
+      "timestamp": "2026-12-05T08:40:58+00:00",
+      "artifact_id": "AIP-aeom-core-010",
+      "artifact_version": "0.1.0",
+      "from_state": "draft",
+      "to_state": "review",
+      "trigger": "submit_for_review",
+      "authority": "Parikshit",
+      "actor": "harness",
+      "evidence_links": [
+        "aeom/tests/test_build_loop.py 88/88"
+      ]
+    },
+    {
+      "seq": 22,
+      "timestamp": "2026-12-05T08:40:59+00:00",
+      "artifact_id": "AIP-aeom-core-010",
+      "artifact_version": "0.1.0",
+      "from_state": "review",
+      "to_state": "approved",
+      "trigger": "all_reviews_approve",
+      "authority": "Parikshit",
+      "actor": "harness",
+      "evidence_links": [
+        "Owner approval 2026-12-05: 'I approve the aeom changes, lets not go through a full proposal.'"
+      ],
+      "rationale": "Owner is the AIP authority and approved; self-test green"
+    },
+    {
+      "seq": 23,
+      "timestamp": "2026-12-05T08:40:59+00:00",
+      "artifact_id": "AIP-aeom-core-010",
+      "artifact_version": "0.1.0",
+      "from_state": "approved",
+      "to_state": "frozen",
+      "trigger": "freeze",
+      "authority": "Parikshit",
+      "actor": "harness",
+      "evidence_links": [
+        "Owner sign-off 2026-12-05"
+      ],
+      "rationale": "High tier; owner explicitly approved and waived a separate proposal round"
     }
   ]
 }

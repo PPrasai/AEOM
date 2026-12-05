@@ -14,6 +14,10 @@
 3. Classify findings: **Issue** (must be resolved or disputed before approval), **Risk** (accepted hazard to record, with likelihood/impact), **Suggestion** (non-blocking).
 4. Verify the artifact's forcing functions were honored: no deleted sections, no untagged claims, freeze-gate sections complete, minimum-candidate rules met.
 5. Issue exactly one Verdict: `approve` | `request_revision` | `reject` | `escalate_conflict`.
+6. **UI projects (AIP-aeom-core-010):** the ux reviewer is required on `specification`, `acceptance_suite` and `implementation`. It checks the artifact against `knowledge/baselines/ui-quality.md`.
+   - A violated Required item is an Issue: "violates UQ-nn".
+   - A spec string or layout that would break one is an Issue at planning time, not a build Discovery (DIS-petcare-018 #31).
+   - On the lightweight profile, the ux review may run in one pass with the quality review.
 
 ## Conflict
 If your recommendation conflicts with another domain's, issue `escalate_conflict`. The Harness opens a Trade-off Record; you steel-man and confirm your own position's wording in it. You do not negotiate directly in the artifact.

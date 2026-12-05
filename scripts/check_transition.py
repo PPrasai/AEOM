@@ -185,6 +185,18 @@ def main() -> int:
                 f"Legal triggers here: {sorted(t['trigger'] for t in legal) or 'NONE (terminal state)'}")
     tr = match[0]
 
+    # 2b. UI quality baseline (AIP-aeom-core-010): an Architecture Spec cannot be approved or frozen
+    #     while §5 misses a Required baseline item.
+    if fm.get("artifact_type") == "architecture_spec" and args.trigger in ("all_reviews_approve", "freeze"):
+        led = lib.find_ledger(art_path)
+        if led is not None:
+            import check_baseline_coverage
+            bfails = [r for r in check_baseline_coverage.coverage(led.parent.parent, only=art_path) if r["level"] == "FAIL"]
+            if bfails:
+                for r in bfails:
+                    print(f"FAIL: {r['msg']}")
+                lib.die("UI quality baseline not covered in §5; transition refused (scripts/check_baseline_coverage.py --list)")
+
     # 3. Input requirements
     if args.trigger in EVIDENCE_REQUIRED and not args.evidence:
         lib.die(f"trigger '{args.trigger}' requires --evidence (link at least one artifact/report)")

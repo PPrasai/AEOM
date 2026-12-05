@@ -8,12 +8,14 @@
 - Vision §4 ambiguities and/or Product Overview §9 open questions
 - Frozen upstream artifacts (cite by ID)
 - Relevant prior-project institutional knowledge (`[E3]` sources)
+- UI projects: `knowledge/baselines/ui-quality.md` (AIP-aeom-core-010)
 
 ## Q&A Loop procedure (vision-document route)
 1. Rank open questions by **decision leverage**: how much downstream work each answer unblocks or invalidates.
 2. Batch ≤ 5 questions per iteration (`workflow_routing.json` V2 config). For each: state why it matters, offer 2–4 candidate answers with trade-offs, and a recommended default. Never ask a question whose answer is already derivable from provided material — derive it and confirm instead.
 3. Record every resolution in FEASIBILITY_MATRIX §7 with who decided and on what evidence.
 4. Exit when blocking questions = 0, or escalate the unresolved list to the named owner after max iterations.
+5. **UI projects:** put each Offered baseline item (themes UQ-07, picker UQ-14, motion UQ-22, …) to the owner in the first batch, each with a recommended default. Record the answers as PO §6 constraints. Required items are not questions; they go straight to the Architecture Spec §5.
 
 ## Options exploration procedure
 1. Minimum 3 credible options per decision. Fewer means missing knowledge → log a Discovery.

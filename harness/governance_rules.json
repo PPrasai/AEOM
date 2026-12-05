@@ -128,8 +128,10 @@
           "acceptance_suite"
         ],
         "deterministic_precursors": [
-          "accessibility_scanners"
-        ]
+          "accessibility_scanners",
+          "check_baseline_coverage"
+        ],
+        "required_when": "project.json#ui is set (AIP-aeom-core-010): required on specification, acceptance_suite and implementation in every profile; checks against knowledge/baselines/ui-quality.md"
       }
     }
   },
@@ -365,5 +367,11 @@
     "adopted_by": "AIP-aeom-core-007",
     "rule": "When a discovery freezes with a generalizable lesson, the harness appends it to knowledge/gotchas/<pack>.md as one line citing the DIS id ([E1]). This is a low-tier knowledge addition (auto-approve, ledger-free like the generated index); changing a pack's rules or deleting lines is an AIP.",
     "consumers": "implementer and code_quality_reviewer read every pack named in build.json#stack_packs; Discovery A2 gap analysis scans all packs."
+  },
+  "baseline_governance": {
+    "adopted_by": "AIP-aeom-core-010",
+    "rule": "Adding a line to knowledge/baselines/ui-quality.json is medium tier: the harness proposes it with its sources and the owner approves it (no AIP). It is appended with since = next version. Rewording or removing a line, or moving it between required and offered, is an AIP.",
+    "consumers": "Brainstorm (offered items), Architecture Spec section 5 (required items, enforced by check_baseline_coverage.py in check_transition and build_session readiness), the ux reviewer and the evaluator's baseline sweep.",
+    "pinning": "project.json#ui.baseline pins the version; a later version is adopted at the project's next planning cycle."
   }
 }

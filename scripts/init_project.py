@@ -43,6 +43,17 @@ ROUTE_FIRST_ARTIFACT = {
 }
 
 
+def _ui_config(args):
+    if args.ui == "none":
+        return False
+    traits = sorted({t.strip() for t in args.ui_traits.split(",") if t.strip()})
+    bad = [t for t in traits if t not in ("pwa", "offline")]
+    if bad:
+        lib.die(f"--ui-traits: unknown {bad} (allowed: pwa, offline)")
+    base = json.loads((lib.aeom_root() / "knowledge" / "baselines" / "ui-quality.json").read_text(encoding="utf-8"))
+    return {"baseline": base["version"], "traits": traits}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("project")
@@ -51,6 +62,9 @@ def main() -> int:
                     help="Project-scale profile (harness/project_profiles.json). "
                          "May be raised later, never lowered.")
     ap.add_argument("--workspace", default=None)
+    ap.add_argument("--ui", default="web", choices=["web", "none"],
+                    help="web: the project has a user interface and inherits the UI quality baseline (AIP-aeom-core-010)")
+    ap.add_argument("--ui-traits", default="", help="comma list of pwa,offline: turns on the baseline items for installed or offline-first apps")
     ap.add_argument("--owner", default="")
     args = ap.parse_args()
 
@@ -107,6 +121,7 @@ def main() -> int:
         "profile": args.profile,
         "owner": args.owner or None,
         "created": lib.utc_now(),
+        "ui": _ui_config(args),
         "profile_rule": "Profile may be raised (ledger-visible, medium-tier), never lowered. See aeom/harness/project_profiles.json.",
         "implementation_gate": "Implementation is a separate step initiated explicitly by the user. The Harness reports readiness and waits. See workflow_routing.json#phases.implementation.",
     }

@@ -36,6 +36,15 @@ harnesses for long-running agents*, 2025].
    - **Budgets:** console errors and failed network requests during the item must not exceed
      `build.json#e2e_budgets` (default 0 / 0).
    - **Layout:** the screen matches its design reference, if the suite has one (DIS-petcare-004).
+   - **Baseline sweep (UI projects, AIP-aeom-core-010):** cite the UQ id with every finding.
+     - Run every screen you touch at 390 px, a tablet width and 1280 px, in every theme (UQ-01, UQ-02, UQ-06).
+     - Rotate or resize across a breakpoint in the middle of a form (UQ-04).
+     - Use the keyboard only, and note every time focus lands on `body` (UQ-10).
+     - Turn on `prefers-reduced-motion` (UQ-13).
+     - Go offline, then sync (UQ-25).
+     - Force a failed write (UQ-19).
+     - Look for stale errors or toasts after the state changes (UQ-20).
+     - Run the label-in-name and hit-target recipes (UQ-08, UQ-09; `knowledge/recipes/`). axe alone is not enough.
 4. Write the evidence: `.aeom/evidence/eval-<CAP>-<UTC>.md` with, per item: verdict, what was
    done, what was observed, console/network counts, screenshot paths. For failures: exact
    reproduction steps and the observed vs expected outcome.

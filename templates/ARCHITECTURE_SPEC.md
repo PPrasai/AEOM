@@ -53,6 +53,8 @@ For each component:
 ## 5. Quality Attribute Scenarios  ⚠ VERIFICATION CONTRACT
 
 > Forcing function: each scenario names its deterministic verification. Scenarios without one cannot pass Architecture Review.
+>
+> **UI quality baseline (AIP-aeom-core-010).** If `project.json#ui` is set, add one row per Required item (`python aeom/scripts/check_baseline_coverage.py --project <dir> --list`) with its UQ id in the ID or Scenario column, or a row `UQ-nn N/A: <reason>`. UQ-06 (themes) may be N/A only on the owner's explicit decision. The approve and freeze transitions refuse a §5 that misses an item.
 
 | ID | Attribute | Scenario (stimulus → response → measure) | Target | Verified by (deterministic check) |
 |---|---|---|---|---|
@@ -64,6 +66,7 @@ For each component:
 - **Observability (logs, metrics, traces — what is mandatory per component):**
 - **Failure handling & degradation strategy:**
 - **Configuration & secrets management:**
+- **UI quality baseline (UI projects):** the version applied (`project.json#ui.baseline`) and traits; the Offered items taken up (from PO §6); the items opted out, with reasons.
 
 ## 7. Contracts Plan
 

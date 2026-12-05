@@ -52,7 +52,9 @@ spikes) still run — those are automatic quality gates, not approvals.
    settled, complete doc; `vision` otherwise. Treat any hard-coded stack as an
    `[A]` assumption to validate later, never as settled.
 3. **Scaffold.** Run `python3 aeom/scripts/init_project.py "<slug>" --route
-   <route> --profile <profile> --owner "<owner>"` myself and confirm the output.
+   <route> --profile <profile> --owner "<owner>" --ui web|none [--ui-traits pwa,offline]` myself and confirm
+   the output. A project with a UI inherits `aeom/knowledge/baselines/ui-quality.md` (AIP-aeom-core-010):
+   its Offered items go into Brainstorm Q&A, and every Required item into Architecture Spec §5.
 4. **Ingest (D1/V1).** Populate the first artifact from the doc per
    `aeom/playbooks/produce.md` — map, do not invent; every claim gets an evidence
    tag; unsettled items go to the assumptions/ambiguities section with owners.

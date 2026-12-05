@@ -91,6 +91,13 @@ def readiness(proj: Path) -> list[dict]:
         elif not errs:
             ok("build.json valid")
 
+    import check_baseline_coverage
+    for r in check_baseline_coverage.coverage(proj):
+        if r["level"] == "FAIL":
+            fail(f"ui baseline: {r['msg']}")
+        elif r["level"] == "OK":
+            ok(f"ui baseline: {r['msg']}")
+
     import check_fixtures
     for r in check_fixtures.validate(proj, require_schemas=False):
         if r["level"] == "FAIL":

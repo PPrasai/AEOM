@@ -29,7 +29,8 @@
         },
         "reviews": {
           "required_reviewers": ["architecture", "quality"],
-          "conditional_reviewers": "security/performance/ux only when a governance high-tier criterion or PO constraint touches their domain"
+          "conditional_reviewers": "security/performance only when a governance high-tier criterion or PO constraint touches their domain; ux likewise, except that on a UI project it is required and may run in one pass with quality (AIP-aeom-core-010)",
+          "ui_baseline": "only the items marked lightweight: true in knowledge/baselines/ui-quality.json are required; the rest become Offered"
         },
         "feasibility": {
           "min_candidates_per_axis": 2,

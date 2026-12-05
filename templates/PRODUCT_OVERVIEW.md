@@ -59,6 +59,8 @@ List capabilities as user-observable outcomes. Each row becomes an input to Capa
 
 These constraints are the *only* legitimate drivers of stack selection downstream. Be exhaustive; a constraint missing here will surface as a mid-implementation Discovery at 10× the cost.
 
+> **UI projects (AIP-aeom-core-010):** for each Offered item in `aeom/knowledge/baselines/ui-quality.md`, record the owner's answer here: in, or out with the reason.
+
 - **Regulatory / compliance:**
 - **Data residency & privacy:**
 - **Scale expectations (users, throughput, data volume — with evidence):**

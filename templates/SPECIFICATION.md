@@ -41,12 +41,19 @@ owners: []
 first commit; what needs no further spiking and why; stack recap with pointer to frozen FM
 flip conditions.>
 
+<UI projects (AIP-aeom-core-010): list the applicable UQ ids (`check_baseline_coverage.py --list`) as ground
+rules. Before freeze, check every label and counted text in the copy tables against UQ-09 (label in name)
+and UQ-18 (singular and plural).>
+
 ## 2. Build Order (capability slices → Definition of Done)
 
 | # | Slice | Capabilities (PO §4) | Acceptance items (ACC) | Contracts | Slice DoD (deterministic) |
 |---|---|---|---|---|---|
 | 0 | Walking skeleton | — | smoke | | `build_gate.py --stage full` green; init + smoke run |
 | 1 | | | AC-… | | `build_gate.py --stage capability --capability CAP-…` green |
+
+<UI projects: each slice lists its screens and states. Each is rendered at the baseline widths and in every
+theme (UQ-01, UQ-06), and the slice names the layout-fingerprint entries it replaces or adds (UQ-05).>
 
 ## 3. Definition of Done — `implemented → verified` (whole project)
 
