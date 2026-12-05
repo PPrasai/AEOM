@@ -3,7 +3,7 @@ artifact_id: AIP-aeom-core-011
 artifact_type: aeom_improvement_proposal
 project: aeom-core
 version: 0.1.0
-state: review
+state: frozen
 risk_tier: high
 depends_on: ["AIP-aeom-core-006", "AIP-aeom-core-007", "AIP-aeom-core-010"]
 supersedes: null
@@ -97,3 +97,5 @@ All figures were read from the harness and the project folders on 2026-12-05 [E1
 
 | Date | Reviewer domain | Verdict | Issues raised (IDs) |
 |---|---|---|---|
+| 2026-12-05 | Harness | drafted | From the harness review against the GymKhata build; both self-tests green |
+| 2026-12-05 | Parikshit (owner) | approve | Merged PR #1 and said "I approve and freeze the proposal." No separate specialist review round was run; the owner was offered one and chose to freeze. Running sessions learn of the change from `CHANGELOG.md`. |
