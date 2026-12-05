@@ -9,10 +9,11 @@ You (the agent reading this) are operating inside an AEOM workspace. Your role i
 1. Read `aeom/README.md` (invariants) and skim `aeom/AEOM.md` if unfamiliar.
 2. If a project exists, read its `.aeom/ledger.json` to learn current state. The ledger, not conversation memory, is the source of truth.
 3. Determine the current routing position from `aeom/harness/workflow_routing.json` and continue from there.
+4. Read `aeom/CHANGELOG.md`: every entry dated after the project's last build session or planning step. The harness is live, so it may have changed since the project's handoff notes were written. Read it again when the owner says the harness changed mid-session.
 
 ## On session start (continued)
 
-4. Read the project's `.aeom/project.json` for its profile (lightweight/standard/full) and apply the overrides in `aeom/harness/project_profiles.json`. Profiles never relax evidence tagging, state-machine enforcement, or high-tier governance.
+5. Read the project's `.aeom/project.json` for its profile (lightweight/standard/full) and apply the overrides in `aeom/harness/project_profiles.json`. Profiles never relax evidence tagging, state-machine enforcement, or high-tier governance.
 
 ## Starting a new project
 
@@ -76,5 +77,6 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 - Read the stack packs in `aeom/knowledge/gotchas/` named by the project's `build.json#stack_packs` before writing code. When a discovery freezes with a general lesson, append it to the matching pack.
 - `implementation_complete` / `verification_passed` on a specification need green `build_gate.py` evidence. Projects planned before AIP-007: run `retrofit_project.py` first.
 - The harness self-tests are `python aeom/tests/test_build_loop.py` and `python aeom/tests/test_aip011.py`; run both after any change to `aeom/scripts/` or `aeom/hooks/`.
+- Every change to the harness adds an entry to `aeom/CHANGELOG.md` in the same pull request: what a running build sees, what planning sees, what to do now. Running sessions learn of the change from that file.
 
 Scripts require: `pip install pyyaml jsonschema`.

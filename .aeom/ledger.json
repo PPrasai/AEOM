@@ -309,6 +309,37 @@
       "authority": "harness_auto_on_guards_green",
       "actor": "harness",
       "evidence_links": []
+    },
+    {
+      "seq": 26,
+      "timestamp": "2026-12-05T14:34:22+00:00",
+      "artifact_id": "AIP-aeom-core-011",
+      "artifact_version": "0.1.0",
+      "from_state": "review",
+      "to_state": "approved",
+      "trigger": "all_reviews_approve",
+      "authority": "Parikshit",
+      "actor": "harness",
+      "evidence_links": [
+        "Owner approval 2026-12-05: merged PR #1 and said 'I approve and freeze the proposal.'",
+        "aeom/tests/test_build_loop.py 88/88 and aeom/tests/test_aip011.py 48/48 on a05ea03"
+      ],
+      "rationale": "Owner is the AIP authority and approved; no separate specialist review round was run (offered, owner chose to freeze); lint and both self-tests green; no trade-off record open"
+    },
+    {
+      "seq": 27,
+      "timestamp": "2026-12-05T14:34:27+00:00",
+      "artifact_id": "AIP-aeom-core-011",
+      "artifact_version": "0.1.0",
+      "from_state": "approved",
+      "to_state": "frozen",
+      "trigger": "freeze",
+      "authority": "Parikshit",
+      "actor": "harness",
+      "evidence_links": [
+        "Owner sign-off 2026-12-05: 'I approve and freeze the proposal.'"
+      ],
+      "rationale": "High tier; the named owner explicitly approved and asked for the freeze; no architecture review round was run, as with AIP-010"
     }
   ]
 }

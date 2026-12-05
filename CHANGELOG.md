@@ -1,0 +1,103 @@
+# AEOM harness changelog
+
+This file is for agents working in an AEOM workspace. The harness is live: a merge here reaches every project
+at once, but a session that is already running still holds the instructions it loaded at its start.
+
+**When to read it**
+
+- At session start: read every entry dated after the project's last build session or planning step.
+- When the owner says the harness changed: read the newest entry and follow "What to do now".
+- Re-read `aeom/CLAUDE.md` after any entry marked **instructions changed**.
+
+**How to write it** (whoever changes the harness)
+
+- One entry per merged change, newest first, in the same pull request as the change.
+- Say what a running build sees, what planning sees, what to do now, and who is not affected.
+- Name commands and files exactly. No entry, no merge.
+
+---
+
+## 2026-12-05 — AIP-aeom-core-011: planning gates, faster gate runner, QA, Knowledge Manager
+
+Commit `a05ea03` (PR #1). Frozen by the owner on 2026-12-05. **Instructions changed:** re-read `aeom/CLAUDE.md`,
+sections "Planning gates, roles and change intake" and "Build-loop rules".
+
+### Who is affected
+
+| Project state | Gate runner and hooks | Planning gates |
+|---|---|---|
+| Has `.aeom/build.json` (a build exists or is running) | Yes, from the next gate run | Only if `.aeom/project.json#aeom_rules` is 11 or more |
+| Planned before this change, no `aeom_rules` pin | Yes, if it has a `build.json` | No. Raise the pin at the next planning cycle to opt in |
+| New project (`init_project.py`) | Yes | Yes, pinned to 11 |
+| No `build.json`, no build session | No | No |
+
+### What a running build sees
+
+1. **Group order.** `build_gate.py` runs `fast`, `contract`, `property`, `invariant`, then `full`. At
+   `--stage done` it adds `mutation` and `live`.
+2. **Stop at the first red group.** Later groups are listed as skipped, not run. A red report is shorter
+   than before. `--keep-going` runs everything.
+3. **Reuse.** A check that was green on the same tree (HEAD, diff and untracked files, without `.aeom/`) is
+   not run again. The report shows it as `REUSE`. This never happens at `--stage done`, in the `mutation` or
+   `live` groups, or for a check with `"cache": false`. `--no-reuse` forces a real run.
+4. **Partial runs are not evidence.** `--only-failed` and `--checks a,b` save `gate-partial-*.json`. A report
+   narrowed by `capability_cmd` is marked `narrowed`. `check_transition.py` rejects both.
+5. **Defects gate the build.** An open `blocker` in `.aeom/defects.jsonl` turns every stage red. An open
+   `major` turns `capability` (for its capability) and `done` red.
+6. **Hooks.** During a build session the hooks also deny `git commit --no-verify` and direct writes to the
+   harness logs (`findings.jsonl`, `escalations.jsonl`, `defects.jsonl`, `sessions.jsonl`, `gate-*`,
+   `lane-*`, `toolchain-proof-*`, `cold-read-*`). Use the scripts.
+7. **Stop gate.** The stage comes from `build.json#stop_stage`. Its default is now `fast`.
+8. **Timings.** Every check run is appended to `.aeom/evidence/check_timings.jsonl`. A check that passes
+   only on a retry is recorded in `.aeom/evidence/flaky_log.jsonl`.
+
+### What planning sees (projects with `aeom_rules` 11 or more)
+
+1. The owner signs the scope matrix (`scope_matrix.py card`, then `signoff` with the owner's own words). The
+   Product Overview does not freeze without it. This is the one pause in autonomous planning.
+2. `acceptance.py validate` requires coverage per in-scope cell, contract invariant and quality scenario.
+3. `build_session.py readiness` also requires a green `toolchain-proof`, a cold read of every slice
+   (`cold_read.py`) and locked e2e specs.
+
+### What to do now
+
+**If you are driving a build**
+
+1. Do not re-run a gate to "make sure". Read the saved evidence. A `REUSE` line is a real green result.
+2. When a gate is red, fix the first red group, then run `build_gate.py … --only-failed`. Before a slice
+   close or any transition, run the whole stage once without `--only-failed`.
+3. Log a plan gap you may decide alone with
+   `findings.py --project <dir> add --slice <n> --where … --finding … --decision … --root-cause …`.
+   Raise a decision that belongs to the owner with `findings.py … escalate`. Unsure: escalate.
+4. Log a failure found by QA, a reviewer or the evaluator with
+   `defects.py --project <dir> add --severity blocker|major|minor --title … --repro …`.
+   On a blocker: stop and tell the owner.
+5. At each slice close run `findings.py --project <dir> forward --slice <n>` and fix the same error classes
+   in the slices not built yet.
+6. Brief implementers, reviewers and evaluators with
+   `context_pack.py --project <dir> build --capability <id>`, not with whole artifacts.
+7. Before a phase of work run `knowledge.py pack --phase <phase>`. Cite what you use (`knowledge.py cite`)
+   and propose what you learn (`knowledge.py propose`).
+8. Do not edit `build.json` to use the new options (`parallel`, `inputs`, `cache`, `retry`,
+   `capability_cmd`). It is locked during a build. Tell the owner which checks would gain from them.
+
+**If you are handling a change after release**
+
+1. Classify it first: `defect`, `gap` or `new_wish` (`governance_rules.json#change_intake`).
+2. Plan a new wish or a small gap as an Increment (`playbooks/increment.md`, `templates/INCREMENT.md`), then
+   `acceptance.py add-items --from-increment`. Do not reopen every frozen artifact.
+
+### Not changed
+
+- The state machine, the ledger, evidence classes and the acceptance suite as the definition of done.
+- Gate behaviour at `--stage done`: every check runs, with no reuse and no retries.
+- Off by default: background lanes and parallel sprints (`build.json#lanes`, `parallel_sprints`), local
+  history for `.aeom/` (`init_project.py --knowledge-vcs local`).
+- Not enforced yet: the 17 backend baseline lines (`knowledge/baselines/backend-quality.md`) wait for the
+  owner's approval one by one.
+
+### Switch something off
+
+Each change has a switch in `harness/governance_rules.json#switches`. In one project: `"reuse_results": false`
+and `"fail_fast": false` in `build.json` restore the old gate behaviour, and `"stop_stage": "full"` restores the
+old Stop gate. These are the owner's edits.
