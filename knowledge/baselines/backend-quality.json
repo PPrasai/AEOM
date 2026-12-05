@@ -1,0 +1,199 @@
+{
+  "baseline": "backend-quality",
+  "version": 1,
+  "source": "AIP-aeom-core-011 (lines proposed 2026-12-05; each is enforced only once the owner approves it)",
+  "classes": {
+    "required": "Becomes an Architecture Spec §5 QA scenario with a named check, or `BQ-nn N/A: <reason>` in §5."
+  },
+  "status_rule": "A line with status 'proposed' is listed but not required. The owner approves it (status 'approved') per governance_rules.json#baseline_governance.",
+  "items": [
+    {
+      "id": "BQ-01",
+      "area": "access",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "when": "multi-tenant",
+      "rule": "One tenant can never read or change another tenant's data.",
+      "check": "A permanent invariant check in build.json#checks.invariant, run in every full gate.",
+      "source": "Evolution Plan, QA role (permanent invariant tests); GymKhata rls and rls-guard checks"
+    },
+    {
+      "id": "BQ-02",
+      "area": "access",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "Every command has an explicit allow or deny for every role, and the matrix is tested.",
+      "check": "Authorization-matrix test generated from the contract.",
+      "source": "GymKhata authz-matrix check"
+    },
+    {
+      "id": "BQ-03",
+      "area": "boundaries",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": true,
+      "since": 1,
+      "rule": "External responses are parsed through a runtime schema, never cast; unknown enum values degrade visibly.",
+      "check": "Fixture replay through the runtime schema (checks.contract).",
+      "source": "playbooks/implement.md §3; DIS-gov-graph-006"
+    },
+    {
+      "id": "BQ-04",
+      "area": "boundaries",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": true,
+      "since": 1,
+      "rule": "Every external endpoint has a real captured response and its error responses.",
+      "check": "check_fixtures.py validate.",
+      "source": "AIP-aeom-core-008; DIS-gov-graph-003, -005"
+    },
+    {
+      "id": "BQ-05",
+      "area": "boundaries",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "Independent calls fail independently, and calls to rate-limited services are throttled and backed off.",
+      "check": "Test with one call forced to 429.",
+      "source": "DIS-gov-graph-010"
+    },
+    {
+      "id": "BQ-06",
+      "area": "secrets",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": true,
+      "since": 1,
+      "rule": "No secret is in the repository or in a log line.",
+      "check": "Secret detection in the gate.",
+      "source": "governance_rules.json security precursors; GymKhata security-lint check"
+    },
+    {
+      "id": "BQ-07",
+      "area": "secrets",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "Dependencies are audited for known vulnerabilities.",
+      "check": "Dependency audit in the gate.",
+      "source": "governance_rules.json security precursors"
+    },
+    {
+      "id": "BQ-08",
+      "area": "data",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "Backups exist and a timed restore drill passes.",
+      "check": "Restore drill as a live check.",
+      "source": "GymKhata restore-drill live check"
+    },
+    {
+      "id": "BQ-09",
+      "area": "data",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "The database schema matches the contract.",
+      "check": "Schema diff against the contract (checks.contract).",
+      "source": "GymKhata schema-diff check"
+    },
+    {
+      "id": "BQ-10",
+      "area": "data",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "A contract change called additive is tested against clients already installed.",
+      "check": "Old-client fixture test.",
+      "source": "DIS-petcare-003"
+    },
+    {
+      "id": "BQ-11",
+      "area": "abuse",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "Sign-in, sign-up and outgoing email are rate limited.",
+      "check": "Limit test at the documented threshold.",
+      "source": "GymKhata sprints 1.2c (limiter rule) and 1.2e (mail cap)"
+    },
+    {
+      "id": "BQ-12",
+      "area": "correctness",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": true,
+      "since": 1,
+      "rule": "Money is integer minor units, and sums are covered by property tests.",
+      "check": "Property-based test (checks.property).",
+      "source": "playbooks/implement.md §3; templates/CONTRACT.md §1; GymKhata pricing property check"
+    },
+    {
+      "id": "BQ-13",
+      "area": "correctness",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "Time comes from an injected clock, and bundled calendar data has a checked horizon.",
+      "check": "Clock-controlled tests; horizon check in the fast stage.",
+      "source": "DIS-gymkhata-001; GymKhata bs-horizon check"
+    },
+    {
+      "id": "BQ-14",
+      "area": "correctness",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "A webhook is verified on its raw body, and a replayed or repeated message does not act twice.",
+      "check": "Replay test with a captured payload.",
+      "source": "DIS-days-since-001, -002"
+    },
+    {
+      "id": "BQ-15",
+      "area": "privacy",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "What each third party stores is confirmed with a real marker message before a privacy promise is made.",
+      "check": "Marker read back through the provider's own log.",
+      "source": "DIS-gymkhata-002"
+    },
+    {
+      "id": "BQ-16",
+      "area": "operations",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "The logs and metrics each component must emit are configured and checked.",
+      "check": "Observability config check.",
+      "source": "templates/ARCHITECTURE_SPEC.md §6; GymKhata observability-config check"
+    },
+    {
+      "id": "BQ-17",
+      "area": "operations",
+      "class": "required",
+      "status": "proposed",
+      "lightweight": false,
+      "since": 1,
+      "rule": "The production host is proven early: proxy headers, permissions and TLS behave as the design assumes.",
+      "check": "Live check at slice 0, not only at the end.",
+      "source": "DIS-petcare-012"
+    }
+  ]
+}

@@ -127,7 +127,8 @@
       "trigger": "freeze",
       "guards": [
         "freeze_authority_signoff_per_tier",
-        "acceptance_suite_valid_and_sealed"
+        "acceptance_suite_valid_and_sealed",
+        "owner_scope_signoff_current"
       ],
       "authority": "governance_rules.json#state_transition_authority.approved_to_frozen",
       "effects": [
@@ -257,6 +258,7 @@
     "Downstream artifacts may only declare depends_on targets in state 'frozen', 'implemented', or 'verified'.",
     "Implementation tasks may only start against artifacts in state 'frozen' or later (Knowledge Before Code).",
     "Version discipline: patch bump on revise cycles, minor/major bump on approved change requests, never any bump on terminal transitions.",
-    "AIP-aeom-core-007: an acceptance_suite enters review/freeze only when acceptance.py validates it and its sealed suite_hash matches; implementation_complete/verification_passed on a specification require a GREEN build_gate evidence file (stage full+/done). Both are computed by check_transition.py (guards applying to other artifact types are vacuous)."
+    "AIP-aeom-core-007: an acceptance_suite enters review/freeze only when acceptance.py validates it and its sealed suite_hash matches; implementation_complete/verification_passed on a specification require a GREEN build_gate evidence file (stage full+/done). Both are computed by check_transition.py (guards applying to other artifact types are vacuous).",
+    "AIP-aeom-core-011: a product_overview of a project pinned to aeom_rules >= 11 freezes only with a valid scope matrix and the owner's current sign-off on it (scope_matrix.py); a partial or narrowed build_gate report is never transition evidence. Both are computed by check_transition.py."
   ]
 }

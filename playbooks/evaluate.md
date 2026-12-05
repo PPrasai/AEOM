@@ -22,8 +22,9 @@ harnesses for long-running agents*, 2025].
 
 ## Procedure (per capability, or per item set)
 
-1. Confirm `build_gate.py --stage full` is green; if not, return immediately — do not evaluate
-   a red build.
+1. Confirm `build_gate.py --stage full` is green for this commit; if not, return immediately — do
+   not evaluate a red build. A check already green on the same tree is reused, so this costs
+   seconds after the implementer's green run (AIP-aeom-core-011).
 2. Start the app (`build.json#init`) and open `base_url`. Open the browser console and network
    panel (or capture them in the script) **before** the first interaction.
 3. For each acceptance item: perform the `steps` exactly as a user would, observe the `then`.
@@ -59,6 +60,16 @@ harnesses for long-running agents*, 2025].
    Items with `requires_live: true` additionally need one pass against the **real** external
    service (no mocks, no fixtures) recorded with `--live`.
 6. Return the failing items and the evidence file to the implementer as its next task list.
+7. **(AIP-aeom-core-011)** Log each failure as a defect with its severity, reproduction steps and the
+   spec clause it violates (`defects.py add`, `playbooks/qa.md`). A blocker (data leak, security hole,
+   payment error, data loss) stops the build: say so first, before the rest of the report.
+8. **Use your own accounts and data.** Create test accounts inside the run and remove them after; never
+   leave them in a database another check reads (shared state broke two specs in GymKhata slice 1).
+
+**What is scripted is not judged by hand (AIP-aeom-core-011).** The evaluator's own items are the
+`evaluator_browser` ones, each with a stated `judgement`. Everything a script can check is a locked
+spec the gate already ran; the baseline sweep above is run from `knowledge/recipes/` scripts where one
+exists, and by hand only for what no script covers.
 
 ## Calibration (the evaluator's bias must be toward FAIL)
 

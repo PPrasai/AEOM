@@ -14,6 +14,7 @@ Usage:
                                   --evidence <path> --actor <who> [--live] [--notes <text>]
     python acceptance.py status   --project <dir> [--capability CAP-001] [--require-live] [--json]
     python acceptance.py stale    --project <dir> [--json]        # PASSes older than a later change to their slice
+    python acceptance.py add-items --project <dir> --from-increment <INC-….md>   # fold a frozen increment's items in
 
 Deterministic rules enforced here:
   * Every PO capability (CAP-xx in PO §4) is covered by >=1 'must' item, or listed in
@@ -35,6 +36,13 @@ Deterministic rules enforced here:
     whose first-PASS commit this history lacks counts any later change; build_gate exempts items whose named test file
     a passing check `covers` in the same `--stage done` run. Evaluator-only items get one pass on the release commit
     (playbooks/evaluate.md).
+
+  * (AIP-aeom-core-011) Coverage is also computed per scope-matrix cell, contract invariant and quality scenario:
+    every in-scope cell of .aeom/scope_matrix.json needs a must item naming it in `scope_cells`; every contract
+    invariant (I-nn rows) and every Architecture Spec §5 scenario (QA-nn rows) must be named by an item or by a
+    build.json check (`invariants`, `qa`). A browser item states why it cannot be a scripted spec (`judgement`).
+    These are FAILs for a project pinned to aeom_rules >= 11, warnings for an older project that has a scope matrix,
+    and not checked otherwise.
 
 Exit code: 0 pass, 1 fail.
 """
@@ -108,6 +116,78 @@ def load_external_services(proj: Path) -> list[str]:
         return []
 
 
+# --------------------------------------------------------------------------- coverage beyond capabilities (AIP-011)
+
+def contract_invariants(proj: Path) -> set[str]:
+    out = set()
+    for p, fm in lib.live_artifacts(proj, "contract"):
+        _, _, body = lib.split_frontmatter(p.read_text(encoding="utf-8"))
+        out |= {f"{fm['artifact_id']}#{m}" for m in re.findall(r"^\|\s*(I-\d+)\s*\|", body, re.M)}
+    return out
+
+
+def quality_scenarios(proj: Path) -> set[str]:
+    out = set()
+    for p, _ in lib.live_artifacts(proj, "architecture_spec"):
+        _, _, body = lib.split_frontmatter(p.read_text(encoding="utf-8"))
+        m = re.search(r"^##\s*5\.[^\n]*\n(.*?)(?=^##\s|\Z)", body, re.S | re.M)
+        out |= set(re.findall(r"^\|\s*(QA-\d+)\b", m.group(1) if m else "", re.M))
+    return out
+
+
+def _short(ids, n: int = 12) -> str:
+    ids = sorted(ids)
+    return f"{ids[:n]}{' …' if len(ids) > n else ''} ({len(ids)})"
+
+
+def coverage_011(proj: Path, suite: dict, fail, warn, ok) -> None:
+    import scope_matrix
+    enforced = lib.rules_level(proj) >= lib.RULES_011
+    try:
+        m = scope_matrix.load(proj)
+    except Exception:  # noqa: BLE001
+        m = None
+    if not enforced and m is None:
+        return                                      # a project planned before AIP-011 that has not adopted it
+    gap = fail if enforced else warn
+    items = suite["items"]
+    cfg = lib.load_build_config(proj) or {}
+    checks = [c for g in (cfg.get("checks") or {}).values() for c in (g or [])]
+    deferred = {d["id"] for d in suite.get("deferred_capabilities", [])}
+
+    if m is None:
+        fail("no scope matrix (.aeom/scope_matrix.json) — coverage per role, thing and event cannot be computed")
+    elif any(r["level"] == "FAIL" for r in scope_matrix.validate(proj)[0]):
+        gap("the scope matrix does not validate (scope_matrix.py validate) — cell coverage not computed")
+    else:
+        known = {c["id"] for c in m["cells"]}
+        cited = {c for i in items for c in i.get("scope_cells", [])}
+        if cited - known:
+            fail(f"items cite scope cells the matrix lacks: {_short(cited - known)}")
+        need = {c["id"] for c in scope_matrix.in_cells(m) if c.get("capability") not in deferred}
+        have = {c for i in items if i["priority"] == "must" for c in i.get("scope_cells", [])}
+        if need - have:
+            gap(f"in-scope cells with no must item (`scope_cells`): {_short(need - have)}")
+        else:
+            ok(f"scope coverage: {len(need)} in-scope cells each have a must item")
+
+    inv = contract_invariants(proj)
+    cited_inv = {x for i in items for x in i.get("invariants", [])} | {x for c in checks for x in c.get("invariants", [])}
+    if cited_inv - inv:
+        gap(f"invariants cited that no live contract defines: {_short(cited_inv - inv)}")
+    if inv - cited_inv:
+        gap(f"contract invariants named by no acceptance item and no build.json check: {_short(inv - cited_inv)}")
+    qa = quality_scenarios(proj)
+    cited_qa = {x for i in items for x in i.get("qa", [])} | {x for c in checks for x in c.get("qa", [])}
+    if qa - cited_qa:
+        gap(f"quality scenarios named by no acceptance item and no build.json check: {_short(qa - cited_qa)}")
+    if enforced:
+        bare = [i["id"] for i in items if i["verify_by"] == "evaluator_browser" and not i.get("judgement")]
+        if bare:
+            fail(f"browser items with no `judgement`: {_short(bare)} — write each as a locked acceptance spec "
+                 f"(verify_by e2e_test) or state why it cannot be scripted")
+
+
 # --------------------------------------------------------------------------- validate
 
 def validate(proj: Path) -> tuple[list[dict], dict | None]:
@@ -176,6 +256,8 @@ def validate(proj: Path) -> tuple[list[dict], dict | None]:
         else:
             ok(f"coverage: {len(caps) - len(deferred)}/{len(caps)} capabilities covered by must-items"
                + (f", {len(deferred)} deferred with reasons" if deferred else ""))
+
+    coverage_011(proj, suite, fail, warn, ok)
 
     # Silent-failure coverage (AIP-008): external services need visible failure behaviour
     services = load_external_services(proj)
@@ -533,6 +615,46 @@ def cmd_mark(proj: Path, item: str, passed: bool, evidence: str, actor: str,
     return 0
 
 
+def cmd_add_items(proj: Path, inc: str) -> int:
+    """Fold the acceptance items of a frozen increment into the suite (AIP-aeom-core-011). The suite must be open
+    for change (draft or revise, i.e. after raise_change_request and change_approved); seal it again afterwards."""
+    found = find_acc(proj)
+    if not found:
+        lib.die("no acceptance suite in this project")
+    acc_path, fm = found
+    if fm.get("state") not in SEALABLE:
+        lib.die(f"{fm['artifact_id']} is '{fm.get('state')}' — raise a change request on it citing the increment, "
+                f"have it approved, then add the items while it is in revise")
+    ip = Path(inc)
+    ifm, _, body = lib.split_frontmatter(ip.read_text(encoding="utf-8"))
+    if not ifm or ifm.get("artifact_type") != "increment":
+        lib.die(f"{ip} is not an increment artifact")
+    if ifm.get("state") not in lib.SETTLED:
+        lib.die(f"{ifm['artifact_id']} is '{ifm.get('state')}' — freeze the increment before folding its items in")
+    m = re.search(r"```acceptance-items\s*\n(.*?)\n```", body, re.S)
+    if not m:
+        lib.die("the increment has no ```acceptance-items block")
+    try:
+        new = json.loads(m.group(1))
+    except ValueError as e:
+        lib.die(f"the acceptance-items block is not valid JSON ({e})")
+    sp = suite_path(acc_path, fm)
+    suite = lib.load_json(sp)
+    have = {i["id"] for i in suite["items"]}
+    clash = sorted(i.get("id") for i in new if i.get("id") in have)
+    if clash:
+        lib.die(f"item ids already in the suite: {clash}")
+    for i in new:
+        i.setdefault("trace", []).append(ifm["artifact_id"])
+    suite["items"] += new
+    errs = lib.validate_against("acceptance_suite.schema.json", suite)
+    if errs:
+        lib.die("the suite would not validate with these items:\n  - " + "\n  - ".join(errs[:10]))
+    _write_suite(sp, suite)
+    print(f"OK: added {len(new)} item(s) from {ifm['artifact_id']}. Now `acceptance.py seal`, resubmit and re-freeze.")
+    return 0
+
+
 def summarize(suite: dict, capability: str | None, require_live: bool) -> dict:
     rows = []
     for it in suite["items"]:
@@ -572,7 +694,8 @@ def cmd_status(proj: Path, capability: str | None, require_live: bool, as_json: 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["init", "validate", "seal", "mark", "status", "stale"])
+    ap.add_argument("command", choices=["init", "validate", "seal", "mark", "status", "stale", "add-items"])
+    ap.add_argument("--from-increment", help="add-items: the frozen INC artifact whose items to fold in")
     ap.add_argument("--project", required=True, help="project folder (contains .aeom/)")
     ap.add_argument("--item")
     g = ap.add_mutually_exclusive_group()
@@ -600,6 +723,10 @@ def main() -> int:
         return cmd_status(proj, a.capability, a.require_live, a.as_json)
     if a.command == "stale":
         return cmd_stale(proj, a.as_json)
+    if a.command == "add-items":
+        if not a.from_increment:
+            lib.die("add-items needs --from-increment <INC-….md>")
+        return cmd_add_items(proj, a.from_increment)
     if a.command == "mark":
         if not a.item or not a.evidence or not a.actor or not (a.passed or a.failed):
             lib.die("mark needs --item, (--pass|--fail), --evidence and --actor")

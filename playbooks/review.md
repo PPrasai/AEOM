@@ -19,6 +19,9 @@
    - A spec string or layout that would break one is an Issue at planning time, not a build Discovery (DIS-petcare-018 #31).
    - On the lightweight profile, the ux review may run in one pass with the quality review.
 
+7. **Contradiction review (AIP-aeom-core-011), contracts phase.** One reviewer per capability reads that capability's context pack (`context_pack.py build --capability CAP-…`) and looks only for places where two artifacts disagree: an acceptance item against a contract clause, a privacy rule against an evidence requirement, a spec step against a design board. Each is an Issue citing both places. A pack is small enough to read whole; the full artifacts are not.
+8. **Implementation reviews start together (AIP-aeom-core-011).** Spec-compliance, code-quality and ux review run as parallel fresh contexts on the same commit, not one after another. Their findings go to the implementer as one list.
+
 ## Conflict
 If your recommendation conflicts with another domain's, issue `escalate_conflict`. The Harness opens a Trade-off Record; you steel-man and confirm your own position's wording in it. You do not negotiate directly in the artifact.
 

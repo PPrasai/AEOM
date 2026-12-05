@@ -36,15 +36,22 @@ suite_hash: ""             # written by `acceptance.py seal`; never hand-edited
 >    `property` stated as FOR ALL … SHALL ….
 > 7. Seal (`acceptance.py seal`) after the last edit and before `submit_for_review`. Once frozen,
 >    the hash is checked on every verdict; weakening the suite requires `raise_change_request`.
+> 8. **(AIP-aeom-core-011) Coverage is per scope cell, contract invariant and quality scenario.** Each item
+>    names what it proves: `scope_cells` (SM ids), `invariants` (`CON-…#I-nn`), `qa` (QA ids). Every in-scope
+>    cell needs a must item; every invariant and scenario needs an item or a named build.json check.
+> 9. **(AIP-aeom-core-011) What a script can check is a locked spec, written now.** Use `verify_by: e2e_test`
+>    with the spec file under `build.json#locked_paths`, on the real user path: no sign-in shortcut, no
+>    test-only entry point for the flow under test. An `evaluator_browser` item states its `judgement`: why
+>    it cannot be scripted.
 
 > Realizes PO §4 capabilities as executable acceptance. **Machine-validatable:**
 > `python aeom/scripts/acceptance.py validate --project <dir>`.
 
 ## 1. Scope & Coverage Summary
 
-| Capability | Must items | Should items | Error/empty items | Live items | Deferred? |
-|---|---|---|---|---|---|
-| CAP-… | | | | | |
+| Capability | Must items | Should items | Error/empty items | Live items | Scope cells covered | Deferred? |
+|---|---|---|---|---|---|---|
+| CAP-… | | | | | | |
 
 ## 2. Evaluation Protocol (how the evaluator runs these)
 

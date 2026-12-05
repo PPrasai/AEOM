@@ -11,6 +11,7 @@ Usage:
     python build_session.py end       --project <dir> --note "<what was done / what is next>"
                                       [--red-ack "<DIS id / escalation>"]   # required if the gate is red
     python build_session.py status    --project <dir>
+    python build_session.py toolchain-proof --project <dir>     # run init, smoke and every check on the scaffold
 
 readiness (the precondition gate for /start-implementation, and the last step of
 /start-project) requires:
@@ -18,6 +19,13 @@ readiness (the precondition gate for /start-implementation, and the last step of
   * a frozen acceptance suite that validates (acceptance.py);
   * a schema-valid .aeom/build.json;
   * external_deps.json whose fixtures are real captures (check_fixtures.py).
+
+AIP-aeom-core-011, for a project pinned to aeom_rules >= 11, readiness also requires:
+  * a valid scope matrix with the owner's current sign-off (scope_matrix.py);
+  * a green toolchain proof made with the current build.json: `toolchain-proof` runs build.json#init, #smoke and
+    the whole full stage on the scaffold, so a command that cannot run is found in planning, not in slice 0;
+  * a cold read of every slice with no open question, made against the current plan (cold_read.py);
+  * every e2e acceptance item's spec file present and under a locked path.
 
 start refuses unless readiness is green, then marks the session active (the hooks
 enforce locks and the Stop gate only while a session is active), runs build.json#init
@@ -97,6 +105,8 @@ def readiness(proj: Path) -> list[dict]:
             fail(f"ui baseline: {r['msg']}")
         elif r["level"] == "OK":
             ok(f"ui baseline: {r['msg']}")
+    for r in check_baseline_coverage.backend_coverage(proj):
+        (fail if r["level"] == "FAIL" else ok)(f"backend baseline: {r['msg']}")
 
     import check_fixtures
     for r in check_fixtures.validate(proj, require_schemas=False):
@@ -104,7 +114,102 @@ def readiness(proj: Path) -> list[dict]:
             fail(f"fixtures: {r['msg']}")
         elif r["level"] == "OK":
             ok(f"fixtures: {r['msg']}")
+
+    if lib.rules_level(proj) >= lib.RULES_011:
+        res += readiness_011(proj, cfg, ctx if (ctx and not afails) else None)
     return res
+
+
+def latest_toolchain_proof(proj: Path) -> dict | None:
+    for f in reversed(sorted((proj / ".aeom" / "evidence").glob("toolchain-proof-*.json"))):
+        try:
+            return {**lib.load_json(f), "_file": f.name}
+        except ValueError:
+            continue
+    return None
+
+
+def readiness_011(proj: Path, cfg: dict | None, acc_ctx: dict | None) -> list[dict]:
+    """The planning gates of AIP-aeom-core-011 (projects pinned to aeom_rules >= 11)."""
+    import fnmatch
+    import cold_read
+    import scope_matrix
+    res = [r for r in scope_matrix.check(proj) if r["level"] in {"FAIL", "OK"}]
+    if cfg is not None:
+        proof = latest_toolchain_proof(proj)
+        if proof is None:
+            res.append({"level": "FAIL", "msg": "toolchain: no proof that the build.json commands run — "
+                                                "`build_session.py toolchain-proof --project <dir>`"})
+        elif proof.get("build_json_hash") != lib.canonical_hash(cfg):
+            res.append({"level": "FAIL", "msg": f"toolchain: build.json changed after the last proof "
+                                                f"({proof['_file']}) — run toolchain-proof again"})
+        elif proof.get("result") != "green":
+            res.append({"level": "FAIL", "msg": f"toolchain: the last proof is red ({proof['_file']}): "
+                                                f"{proof.get('failed')}"})
+        else:
+            res.append({"level": "OK", "msg": f"toolchain: init, smoke and {proof.get('checks_run', 0)} checks ran "
+                                              f"green on the scaffold ({proof['_file']})"})
+    res += cold_read.check(proj)
+    if acc_ctx and cfg is not None:
+        locked = cfg.get("locked_paths") or []
+        missing, unlocked = [], []
+        for it in acc_ctx["suite"]["items"]:
+            if it["verify_by"] != "e2e_test":
+                continue
+            path = (it.get("check") or "").split("::", 1)[0].strip()
+            if not (proj / cfg.get("project_root", ".") / path).is_file() and not (proj / path).is_file():
+                missing.append(f"{it['id']} ({path})")
+            elif not any(fnmatch.fnmatch(path, g) or fnmatch.fnmatch(path, g.rstrip("/*") + "/*") for g in locked):
+                unlocked.append(f"{it['id']} ({path})")
+        if missing:
+            res.append({"level": "FAIL", "msg": f"acceptance specs not written: {missing[:8]}"
+                                                f"{' …' if len(missing) > 8 else ''} — e2e items are locked specs "
+                                                f"written during planning"})
+        if unlocked:
+            res.append({"level": "FAIL", "msg": f"acceptance specs outside build.json#locked_paths: {unlocked[:8]}"})
+        if not missing and not unlocked:
+            res.append({"level": "OK", "msg": "acceptance specs: every e2e item's spec exists under a locked path"})
+    return res
+
+
+def cmd_toolchain_proof(proj: Path) -> int:
+    """Run the plan before calling it ready: init, smoke and the whole full stage on the scaffold."""
+    cfg = lib.load_build_config(proj)
+    if cfg is None:
+        lib.die("no .aeom/build.json to prove")
+    errs = lib.validate_against("build_config.schema.json", cfg)
+    if errs or "TODO" in json.dumps(cfg):
+        lib.die("build.json is not bound yet (schema errors or TODO commands): " + "; ".join(errs[:5]))
+    root = proj / cfg.get("project_root", ".")
+    if not root.exists():
+        lib.die(f"project_root {root} does not exist — create the scaffold first (playbooks/produce.md)")
+    t = cfg.get("timeouts_s") or {}
+    steps = []
+    for name, tmo in (("init", t.get("init", 300)), ("smoke", t.get("smoke", 600))):
+        code, out = _sh(cfg[name], root, tmo)
+        steps.append({"name": name, "cmd": cfg[name], "exit": code, "pass": code == 0,
+                      "tail": "\n".join(out.splitlines()[-25:])})
+        print(f"{'PASS' if code == 0 else 'FAIL'}  {name}  ({cfg[name]}; exit {code})")
+    import build_gate
+    rep = build_gate.run_gate(proj, "full", save=False, reuse=False, keep_going=True, source="toolchain-proof")
+    for c in rep["checks"]:
+        print(f"{'PASS' if c['pass'] else 'FAIL'}  {c['group']}/{c['name']}  (exit {c['exit']}, {c['duration_s']}s)")
+    for p in rep["problems"]:
+        print(f"PROBLEM  {p}")
+    failed = [s["name"] for s in steps if not s["pass"]] + rep["failed_checks"] + rep["problems"]
+    proof = {"project": proj.name, "at": lib.utc_now(), "build_json_hash": lib.canonical_hash(cfg),
+             "steps": steps, "checks": rep["checks"], "checks_run": len(rep["checks"]), "failed": failed,
+             "result": "green" if not failed else "red"}
+    path = lib.evidence_dir(proj) / f"toolchain-proof-{lib.stamp()}.json"
+    path.write_text(json.dumps(proof, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"\ntoolchain proof: {proof['result'].upper()}  ({path.relative_to(proj)})")
+    for c in rep["checks"]:
+        if not c["pass"]:
+            print(f"\n--- {c['group']}/{c['name']} output (tail) ---\n{c['tail']}")
+    for s in steps:
+        if not s["pass"]:
+            print(f"\n--- {s['name']} output (tail) ---\n{s['tail']}")
+    return 0 if not failed else 1
 
 
 def _sh(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
@@ -142,6 +247,15 @@ def cmd_start(proj: Path, actor: str, model: str | None, skip_init: bool) -> int
             print("\nFIRST TASK: the tree is broken before any new work. Fix the smoke failure "
                   "(or log a Discovery) before starting a capability.")
 
+    import defects
+    opened = defects.open_defects(proj)
+    if opened:
+        print("\n== open defects")
+        for d in opened:
+            print(f"   {d['id']} [{d['severity']}] {d.get('capability') or '-'} {d['title']}")
+        if any(d["severity"] == "blocker" for d in opened):
+            print("FIRST TASK: an open BLOCKER stops the build. Resolve it with the owner before anything else.")
+
     prog = proj / ".aeom" / "progress.md"
     if prog.exists():
         print("\n== progress (tail)\n" + "\n".join(prog.read_text(encoding="utf-8").splitlines()[-30:]))
@@ -177,7 +291,7 @@ def cmd_end(proj: Path, note: str, red_ack: str | None) -> int:
     # acknowledgement (a Discovery id or escalation note) to end on red.
     cfg = lib.load_build_config(proj) or {}
     import build_gate
-    rep = build_gate.run_gate(proj, cfg.get("stop_stage", "full"), save=True)
+    rep = build_gate.run_gate(proj, cfg.get("stop_stage", "fast"), save=True, source="session-end")
     if rep["result"] != "green":
         print(build_gate.render(rep))
         if not red_ack:
@@ -190,6 +304,15 @@ def cmd_end(proj: Path, note: str, red_ack: str | None) -> int:
     sess["active"] = False
     sess["ended"] = lib.utc_now()
     sp.write_text(json.dumps(sess, indent=2), encoding="utf-8")
+    try:                                        # AIP-011: build hours per accepted item need the session lengths
+        import datetime
+        hours = round((datetime.datetime.fromisoformat(sess["ended"])
+                       - datetime.datetime.fromisoformat(sess["started"])).total_seconds() / 3600, 2)
+        lib.append_jsonl(lib.evidence_dir(proj) / "sessions.jsonl", {
+            "session": sess.get("session_count"), "started": sess["started"], "ended": sess["ended"],
+            "hours": hours, "actor": sess.get("actor"), "model": sess.get("model"), "gate": rep["result"]})
+    except Exception:  # noqa: BLE001
+        pass
     prog = proj / ".aeom" / "progress.md"
     head = "" if prog.exists() else "# Build progress log\n\nAppended by build_session.py end. Newest last.\n"
     with prog.open("a", encoding="utf-8") as f:
@@ -201,7 +324,7 @@ def cmd_end(proj: Path, note: str, red_ack: str | None) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["readiness", "start", "end", "status"])
+    ap.add_argument("command", choices=["readiness", "start", "end", "status", "toolchain-proof"])
     ap.add_argument("--project", required=True)
     ap.add_argument("--actor", default="harness")
     ap.add_argument("--model")
@@ -219,6 +342,8 @@ def main() -> int:
         if code == 0 and not a.as_json:
             print("This project is implementation-ready.")
         return code
+    if a.command == "toolchain-proof":
+        return cmd_toolchain_proof(proj)
     if a.command == "start":
         return cmd_start(proj, a.actor, a.model, a.skip_init)
     if a.command == "end":

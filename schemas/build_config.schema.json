@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "aeom/schemas/build_config.schema.json",
   "title": "AEOM build binding (<project>/.aeom/build.json)",
-  "description": "AIP-aeom-core-006/007. The machine-readable binding between frozen knowledge and the toolchain: how to start the app, what checks exist, which paths the build agent may never edit. Produced in the contracts phase alongside SPECIFICATION §5; read by build_gate.py, build_session.py and the hooks.",
+  "description": "AIP-aeom-core-006/007, gate-runner fields AIP-aeom-core-011. The machine-readable binding between frozen knowledge and the toolchain: how to start the app, what checks exist, which paths the build agent may never edit. Produced in the contracts phase alongside SPECIFICATION §5; read by build_gate.py, build_session.py and the hooks.",
   "type": "object",
   "required": ["project_root", "init", "smoke", "checks"],
   "additionalProperties": false,
@@ -16,17 +16,18 @@
       "required": ["fast", "full"],
       "additionalProperties": false,
       "properties": {
-        "fast": {"$ref": "#/$defs/checkList", "description": "Seconds, not minutes. Run after every code edit (PostToolUse hook) — typecheck, lint."},
-        "full": {"$ref": "#/$defs/checkList", "description": "Unit + integration + e2e. Run by the Stop hook and before any capability is claimed."},
+        "fast": {"$ref": "#/$defs/checkList", "description": "Seconds, not minutes. Run after every code edit (PostToolUse hook) and by the Stop hook — typecheck, lint."},
+        "full": {"$ref": "#/$defs/checkList", "description": "Unit + integration + e2e. Run before any capability is claimed, after the cheaper groups (contract, property, invariant)."},
         "mutation": {"$ref": "#/$defs/checkList", "description": "Mutation testing on core logic; the tool's own break threshold must make the command exit non-zero below the floor."},
         "property": {"$ref": "#/$defs/checkList", "description": "Property-based test suites for contract invariants."},
         "live": {"$ref": "#/$defs/checkList", "description": "Checks that hit the REAL external services (no mocks). Required green at stage 'done' when external_deps lists any service."},
-        "contract": {"$ref": "#/$defs/checkList", "description": "Contract checks: fixture replay through runtime schemas, OpenAPI fuzzing (e.g. schemathesis), generated-client compile."}
+        "contract": {"$ref": "#/$defs/checkList", "description": "Contract checks: fixture replay through runtime schemas, OpenAPI fuzzing (e.g. schemathesis), generated-client compile."},
+        "invariant": {"$ref": "#/$defs/checkList", "description": "AIP-011. Permanent invariant tests: properties that must never break, written once, kept in every full run and never narrowed (for a multi-tenant product: one tenant can never see another tenant's data)."}
       }
     },
     "fast_check_globs": {"type": "array", "items": {"type": "string"}, "description": "Edits matching these globs (relative to project folder) trigger the fast checks. Default: src/**, apps/**, packages/**."},
-    "post_edit_checks": {"enum": ["fast", "none"], "default": "fast"},
-    "stop_stage": {"enum": ["fast", "full"], "default": "full", "description": "Which stage the Stop hook requires green before the agent may end its turn during an active build session."},
+    "post_edit_checks": {"description": "Which fast checks run after every code edit: 'fast' (all of them), 'none', or a list of fast check names (AIP-011: keep to checks that take seconds).", "oneOf": [{"enum": ["fast", "none"]}, {"type": "array", "items": {"type": "string"}, "minItems": 1}], "default": "fast"},
+    "stop_stage": {"enum": ["fast", "full"], "default": "fast", "description": "Which stage the Stop hook requires green before the agent may end its turn during an active build session. Default fast (AIP-011): the full stage is proven at capability close, where a green result on the same tree is reused."},
     "locked_paths": {"type": "array", "items": {"type": "string"}, "description": "Globs (relative to project folder) the build agent may not edit during a build session: acceptance tests, fixtures captured from reality, contracts' generated artifacts."},
     "e2e_budgets": {
       "type": "object",
@@ -37,7 +38,13 @@
       }
     },
     "stack_packs": {"type": "array", "items": {"type": "string"}, "description": "Names of knowledge/gotchas/<name>.md packs the implementer and the code-quality reviewer must read."},
-    "timeouts_s": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}}
+    "timeouts_s": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
+    "reuse_results": {"type": "boolean", "default": true, "description": "AIP-011. Reuse a check's green result when the product tree (or the check's `inputs`) and build.json are unchanged. Never at stage done."},
+    "reuse_max_age_h": {"type": "number", "minimum": 0, "default": 24},
+    "fail_fast": {"type": "boolean", "default": true, "description": "AIP-011. Stop a gate run after the first red group; the later groups are listed as skipped."},
+    "gate_workers": {"type": "integer", "minimum": 1, "default": 4, "description": "AIP-011. How many `parallel` checks of one group run side by side."},
+    "lanes": {"type": "object", "additionalProperties": false, "description": "AIP-011. Background gate lanes (scripts/lane.py). Off unless enabled.", "properties": {"enabled": {"type": "boolean", "default": false}, "init": {"type": "string", "description": "Command run in the lane's worktree before the gate: its own database, ports and fakes. Receives AEOM_LANE_DIR and AEOM_LANE_SHA."}, "teardown": {"type": "string", "description": "Command run in the lane's worktree after the gate, pass or fail."}}},
+    "parallel_sprints": {"type": "boolean", "default": false, "description": "AIP-011. Allow two implementers in separate git worktrees for sprints whose contracts share no files. Off until a trial shows the machine carries it."}
   },
   "$defs": {
     "checkList": {
@@ -51,7 +58,14 @@
           "cmd": {"type": "string", "minLength": 1},
           "timeout_s": {"type": "integer", "minimum": 1},
           "cwd": {"type": "string", "description": "Override project_root for this check (relative to project folder)."},
-          "covers": {"type": "array", "items": {"type": "string"}, "description": "Globs (relative to project folder) of the test files this check runs. At --stage done, an acceptance item whose `check` names a file matched here, by a check that passed in the same run, is re-proven by that run and not counted stale (DIS-gymkhata-009 F-7)."}
+          "covers": {"type": "array", "items": {"type": "string"}, "description": "Globs (relative to project folder) of the test files this check runs. At --stage done, an acceptance item whose `check` names a file matched here, by a check that passed in the same run, is re-proven by that run and not counted stale (DIS-gymkhata-009 F-7)."},
+          "parallel": {"type": "boolean", "description": "AIP-011. Safe to run beside the other parallel checks of its group (no shared port, database or output file)."},
+          "inputs": {"type": "array", "items": {"type": "string"}, "description": "AIP-011. Globs (relative to the project folder) of every file this check reads. When given, its green result is reused while those files are unchanged, whatever else changed."},
+          "cache": {"type": "boolean", "default": true, "description": "AIP-011. false: never reuse this check's result (it depends on the clock, the network or outside state)."},
+          "retry": {"type": "integer", "minimum": 0, "maximum": 2, "description": "AIP-011. Re-run up to n times on failure. A pass on a re-run is recorded as FLAKY. Ignored at stage done."},
+          "capability_cmd": {"type": "string", "description": "AIP-011. Command used at --stage capability in place of cmd; {capability} is replaced by the capability id (e.g. only the specs tagged with it). The report is marked narrowed."},
+          "qa": {"type": "array", "items": {"type": "string"}, "description": "AIP-011. Architecture Spec §5 scenario ids (QA-nn) this check verifies."},
+          "invariants": {"type": "array", "items": {"type": "string"}, "description": "AIP-011. Contract invariants this check enforces, as '<CON id>#I-nn'."}
         }
       }
     }

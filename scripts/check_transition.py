@@ -56,6 +56,7 @@ AUTO_GUARDS = {
     "depends_on_targets_frozen_or_later",          # AIP-aeom-core-005: computed below
     "acceptance_suite_valid_and_sealed",           # AIP-aeom-core-007: computed below
     "green_gate_evidence_linked",                  # AIP-aeom-core-007: computed below
+    "owner_scope_signoff_current",                 # AIP-aeom-core-011: computed below
 }
 
 # AIP-aeom-core-007: which gate stage must be green, per (trigger, artifact_type).
@@ -104,11 +105,39 @@ def check_gate_evidence(art_path: Path, fm: dict, trigger: str, evidence: list[s
                 rep = lib.load_json(p)
             except ValueError:
                 continue
-            if rep.get("result") == "green" and rep.get("stage") in stages:
+            # AIP-aeom-core-011: a partial (--only-failed, --checks) or narrowed (capability_cmd) run proves less
+            if rep.get("result") == "green" and rep.get("stage") in stages \
+                    and not rep.get("partial") and not rep.get("narrowed"):
                 return
     lib.die(f"'{trigger}' on a specification needs --evidence pointing to a GREEN "
             f"build_gate report of stage {sorted(stages)} (.aeom/evidence/gate-*.json). "
             f"Run `python aeom/scripts/build_gate.py --project <dir> --stage {sorted(stages)[-1]}`.")
+
+def check_scope_signoff(art_path: Path, fm: dict, trigger: str) -> None:
+    """AIP-aeom-core-011: user-facing scope is the owner's decision. A Product Overview of a project pinned to
+    aeom_rules >= 11 freezes only with a valid scope matrix and the owner's current sign-off on it, autonomous
+    planning included."""
+    if fm.get("artifact_type") != "product_overview" or trigger != "freeze":
+        return
+    proj = lib.find_project_dir(art_path)
+    if proj is None or lib.rules_level(proj) < lib.RULES_011:
+        return
+    import scope_matrix
+    fails = [r["msg"] for r in scope_matrix.check(proj) if r["level"] == "FAIL"]
+    if fails:
+        lib.die("the Product Overview cannot freeze without the owner's scope sign-off:\n  - " + "\n  - ".join(fails))
+
+
+def snapshot_knowledge(art_path: Path, message: str) -> None:
+    """AIP-aeom-core-011: with project.json#knowledge_vcs = local, every transition is a commit in .aeom/."""
+    try:
+        proj = lib.find_project_dir(art_path)
+        if proj is not None and lib.project_config(proj).get("knowledge_vcs") == "local":
+            import knowledge_vcs
+            knowledge_vcs.snapshot(proj, message)
+    except Exception:  # noqa: BLE001  (history is a convenience; it never blocks a transition)
+        pass
+
 
 # States that satisfy state-machine invariant 4 for depends_on targets.
 DEP_SETTLED = {"frozen", "implemented", "verified"}
@@ -191,11 +220,13 @@ def main() -> int:
         led = lib.find_ledger(art_path)
         if led is not None:
             import check_baseline_coverage
-            bfails = [r for r in check_baseline_coverage.coverage(led.parent.parent, only=art_path) if r["level"] == "FAIL"]
+            bfails = [r for r in check_baseline_coverage.coverage(led.parent.parent, only=art_path)
+                      + check_baseline_coverage.backend_coverage(led.parent.parent, only=art_path) if r["level"] == "FAIL"]
             if bfails:
                 for r in bfails:
                     print(f"FAIL: {r['msg']}")
-                lib.die("UI quality baseline not covered in §5; transition refused (scripts/check_baseline_coverage.py --list)")
+                lib.die("UI quality baseline not covered in §5; transition refused (scripts/check_baseline_coverage.py --list; "
+                        "the same guard covers approved backend baseline lines)")
 
     # 3. Input requirements
     if args.trigger in EVIDENCE_REQUIRED and not args.evidence:
@@ -223,6 +254,7 @@ def main() -> int:
     # 4c. Build-loop gates (AIP-aeom-core-007)
     check_acceptance_suite(art_path, fm, args.trigger)
     check_gate_evidence(art_path, fm, args.trigger, args.evidence)
+    check_scope_signoff(art_path, fm, args.trigger)
 
     # 5. change_denied: compute restore target
     to_state = tr["to"]
@@ -283,6 +315,8 @@ def main() -> int:
     if new_version != fm["version"]:
         new_text = lib.set_frontmatter_scalar(new_text, "version", new_version)
     art_path.write_text(new_text, encoding="utf-8")
+
+    snapshot_knowledge(art_path, f"{fm['artifact_id']} {state} -> {to_state} ({args.trigger}, v{new_version})")
 
     out = {"executed": True, "artifact_id": fm["artifact_id"],
            "transition": f"{state} -> {to_state}", "seq": entry["seq"], "version": new_version}

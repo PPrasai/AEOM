@@ -1,0 +1,11 @@
+{
+  "matrix_version": 1,
+  "project": "TODO",
+  "roles": ["TODO: every kind of person or system that uses the product"],
+  "things": ["TODO: every thing they create, see or change"],
+  "events": ["create", "view", "change", "undo", "expire", "transfer", "end", "several"],
+  "cells": [
+    {"id": "SM-001", "role": "*", "thing": "*", "event": "*", "scope": "out",
+     "reason": "TODO: replace this catch-all with real answers; keep a catch-all only if it is true"}
+  ]
+}

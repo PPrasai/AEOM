@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aeom/schemas/scope_matrix.schema.json",
+  "title": "AEOM scope matrix (<project>/.aeom/scope_matrix.json)",
+  "description": "AIP-aeom-core-011. Who can do what to which thing: every role x thing x lifecycle event answered in, out or not applicable before the Product Overview freezes. Validated by scripts/scope_matrix.py; signed off by the owner.",
+  "type": "object",
+  "required": ["matrix_version", "project", "roles", "things", "events", "cells"],
+  "additionalProperties": false,
+  "properties": {
+    "matrix_version": {"type": "integer", "minimum": 1},
+    "project": {"type": "string", "minLength": 1},
+    "roles": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "things": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+    "events": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1},
+               "description": "Lifecycle events asked of every thing. Default: create, view, change, undo, expire, transfer, end, several."},
+    "cells": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "role", "thing", "event", "scope"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^SM-[0-9]{3,}$"},
+          "role": {"type": "string", "minLength": 1, "description": "A role, or * for all."},
+          "thing": {"type": "string", "minLength": 1, "description": "A thing, or * for all."},
+          "event": {"type": "string", "minLength": 1, "description": "An event, or * for all."},
+          "scope": {"enum": ["in", "out", "na"]},
+          "capability": {"type": "string", "pattern": "^CAP-[0-9]{2,}$", "description": "Required when scope is in."},
+          "reason": {"type": "string", "description": "Required when scope is out or na."},
+          "note": {"type": "string"}
+        }
+      }
+    }
+  }
+}

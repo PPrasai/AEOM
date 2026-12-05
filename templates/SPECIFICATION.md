@@ -35,6 +35,13 @@ owners: []
 > Realizes AS §8. Sequences the build into verifiable slices, each ending green on named
 > deterministic checks. Implementation is a **separate, user-initiated phase** (never begun here).
 
+> 9. **(AIP-aeom-core-011)** Each slice is cut into **sprints** here, not during the build: one
+>    contract per sprint in `.aeom/sprints/` (about six acceptance items at most, the files expected
+>    to change, the tests written first). Sprints that share no file may be marked parallel-safe.
+> 10. **(AIP-aeom-core-011)** The plan is run before it is called ready: the toolchain scaffold
+>    exists and `build_session.py toolchain-proof` is green with the build.json bound in §5; every
+>    slice has a cold read with no open question (`playbooks/cold_read.md`).
+
 ## 1. Ground Rules (carried from frozen artifacts)
 
 <Port-from-report rules for spike-derived semantics; dependency-direction enforcement from
@@ -47,10 +54,10 @@ and UQ-18 (singular and plural).>
 
 ## 2. Build Order (capability slices → Definition of Done)
 
-| # | Slice | Capabilities (PO §4) | Acceptance items (ACC) | Contracts | Slice DoD (deterministic) |
-|---|---|---|---|---|---|
-| 0 | Walking skeleton | — | smoke | | `build_gate.py --stage full` green; init + smoke run |
-| 1 | | | AC-… | | `build_gate.py --stage capability --capability CAP-…` green |
+| # | Slice | Capabilities (PO §4) | Acceptance items (ACC) | Sprints (`.aeom/sprints/`) | Contracts | Slice DoD (deterministic) |
+|---|---|---|---|---|---|---|
+| 0 | Walking skeleton | — | smoke | 0.1 | | `build_gate.py --stage full` green; init + smoke run; live checks run once |
+| 1 | | | AC-… | 1.1, 1.2 | | `build_gate.py --stage capability --capability CAP-…` green; whole e2e once at slice close |
 
 <UI projects: each slice lists its screens and states. Each is rendered at the baseline widths and in every
 theme (UQ-01, UQ-06), and the slice names the layout-fingerprint entries it replaces or adds (UQ-05).>
@@ -73,7 +80,12 @@ registry giving every key named anywhere in the contracts a defined default, and
 convention (sign rules, fixture identities) a fresh implementation agent would otherwise
 have to guess. If a knob is named in a frozen artifact but bound nowhere, bind it here.
 Mirror every command and check into `.aeom/build.json` (init, smoke, fast/full/contract/
-property/mutation/live checks, locked paths, e2e budgets, stack packs).>
+property/invariant/mutation/live checks, locked paths, e2e budgets, stack packs).
+AIP-aeom-core-011: keep the fast stage to seconds (lint of changed files with a cache,
+incremental typecheck); mark checks that share no port, database or file `parallel`; give a
+check `inputs` when it reads only some files; give e2e a `capability_cmd` that runs the specs
+tagged with one capability; `retry: 1` only on checks with a known timing risk. Record the
+`toolchain-proof` result here as [E1].>
 
 ## 6. What Implementation Must NOT Do (governance boundary)
 

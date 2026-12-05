@@ -18,14 +18,18 @@ PreToolUse — DENY:
   5. writes to harness-written evidence (gate-*.json, acceptance_log.jsonl, build_session.json);
   6. during an ACTIVE build session: build.json#locked_paths, build.json itself,
      external_deps.json, and anything under aeom/ (methodology is not edited mid-build);
-  7. Bash commands that visibly rewrite a ledger or an artifact's state (best-effort pattern match).
+  7. Bash commands that visibly rewrite a ledger or an artifact's state (best-effort pattern match);
+  8. (AIP-aeom-core-011) during an ACTIVE build session: `git commit --no-verify` / `-n` in the building project,
+     so a pre-commit hook (lint of staged files) cannot be skipped.
 
 PostToolUse — feedback (blocks with the failure so the agent fixes it now):
   * artifact .md edited  -> lint_frontmatter;
-  * code edited during an active session (build.json#fast_check_globs) -> build_gate --stage fast.
+  * code edited during an active session (build.json#fast_check_globs) -> build_gate --stage fast, or only the
+    fast checks named in build.json#post_edit_checks when that is a list (AIP-aeom-core-011).
 
 Stop — during an active session the agent may not end its turn while
-build_gate --stage <build.json#stop_stage> is red. After 3 consecutive blocks the stop
+build_gate --stage <build.json#stop_stage> is red (default fast since AIP-aeom-core-011; the full stage is proven
+at capability close). After 3 consecutive blocks the stop
 is allowed, the red result is written to evidence, and escalation is announced
 (governance_rules.json#model_tiering: 3 failed attempts -> escalate).
 
@@ -63,7 +67,15 @@ READINESS_CMD = re.compile(r"build_session\.py\b[^;&|\n]*\breadiness\b")
 PROJECT_ARG = re.compile(r"""--project[ =]+("([^"]+)"|'([^']+)'|([^\s;&|]+))""")
 HARNESS_SCRIPTS = re.compile(r"(check_transition|init_project|init_aeom_ledger|acceptance|build_session|"
                              r"build_gate|retrofit_project|report_metrics|build_knowledge_index|"
-                             r"lint_frontmatter|check_fixtures|install_workspace)\.py")
+                             r"lint_frontmatter|check_fixtures|install_workspace|"
+                             r"scope_matrix|cold_read|context_pack|findings|defects|knowledge|lane|"
+                             r"knowledge_vcs|starter|check_baseline_coverage)\.py")
+# AIP-aeom-core-011: files only the harness scripts write (evidence cannot be hand-authored).
+HARNESS_FILES = {"acceptance_log.jsonl", "build_session.json", OWNER_FILE, "check_timings.jsonl", "flaky_log.jsonl",
+                 "sessions.jsonl", "defects.jsonl", "findings.jsonl", "escalations.jsonl", "scope_signoff.json"}
+HARNESS_PREFIXES = ("gate-", "lane-", "toolchain-proof-", "cold-read-")
+COMMIT_VALUE_FLAGS = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--reuse-message",
+                      "--reedit-message", "--template", "--author", "--date", "--fixup", "--squash", "--cleanup"}
 WRITE_OPS = re.compile(r"(>|\btee\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
                        r"\btruncate\b|Set-Content|Out-File|open\([^)]*['\"][wa]|write_text|json\.dump)")
 FM_STATE_RE = re.compile(r"^state:\s*['\"]?([a-z_]+)", re.M)
@@ -203,10 +215,11 @@ def pre(event: dict) -> None:
         return deny("ledger.json is written only by check_transition.py / init tooling. "
                     "Move state with `python aeom/scripts/check_transition.py --artifact … --trigger …`.")
     # 5. harness-written evidence
-    if ".aeom" in parts and (name in {"acceptance_log.jsonl", "build_session.json", OWNER_FILE}
-                             or (name.startswith("gate-") and name.endswith(".json"))):
-        return deny(f"{name} is written only by the harness scripts (acceptance.py / build_gate.py / "
-                    f"build_session.py). Evidence cannot be hand-authored.")
+    if ".aeom" in parts and (name in HARNESS_FILES
+                             or (name.startswith(HARNESS_PREFIXES) and name.endswith(".json"))):
+        return deny(f"{name} is written only by the harness scripts (acceptance.py, build_gate.py, "
+                    f"build_session.py, defects.py, findings.py, cold_read.py, scope_matrix.py, lane.py). "
+                    f"Evidence cannot be hand-authored.")
 
     existing = path.exists()
     # 2'. new artifacts are born in draft
@@ -291,10 +304,48 @@ def owned_elsewhere(proj: Path, event: dict) -> bool:
     return bool(owner) and owner != sid
 
 
+def commit_skips_hooks(cmd: str) -> bool:
+    """True when the command runs `git commit` with --no-verify or -n (AIP-aeom-core-011). The words of a commit
+    message are never read as flags."""
+    import shlex
+    for seg in re.split(r"&&|\|\||;|\n|\|", cmd):
+        if not re.search(r"\bgit\b.*\bcommit\b", seg):
+            continue
+        try:
+            toks, strict = shlex.split(seg, posix=True), True
+        except ValueError:                      # an open quote (a heredoc message): read up to the message only
+            toks, strict = seg.split(), False
+        if "commit" not in toks:
+            continue
+        rest, skip = toks[toks.index("commit") + 1:], False
+        for t in rest:
+            if skip:
+                skip = False
+                continue
+            if t in COMMIT_VALUE_FLAGS:
+                if not strict:
+                    break
+                skip = True
+                continue
+            if t == "--no-verify" or (re.fullmatch(r"-[a-zA-Z]+", t) and "n" in t[1:]):
+                return True
+            if t == "--":
+                break
+    return False
+
+
 def pre_bash(event: dict) -> None:
     cmd = (event.get("tool_input") or {}).get("command", "")
     if cmd:
         bind_owner(event, cmd)
+    if cmd and "commit" in cmd and commit_skips_hooks(cmd):
+        cwd = Path(event.get("cwd") or ".")
+        here = find_project(cwd)
+        norm = cmd.replace("\\", "/").lower()
+        for proj in active_projects(event):
+            if (here is not None and here.resolve() == proj.resolve()) or proj.name.lower() in norm:
+                return deny(f"an implementation session is active for {proj.name}: `git commit --no-verify` / `-n` "
+                            f"skips the pre-commit checks. Commit without it and fix what the hook reports.")
     if not cmd or HARNESS_SCRIPTS.search(cmd):
         return
     if "ledger.json" in cmd and WRITE_OPS.search(cmd):
@@ -327,14 +378,16 @@ def post(event: dict) -> None:
     if not proj or not session(proj) or owned_elsewhere(proj, event):
         return
     cfg = build_cfg(proj)
-    if cfg.get("post_edit_checks", "fast") != "fast":
+    mode = cfg.get("post_edit_checks", "fast")
+    if mode == "none" or (isinstance(mode, list) and not mode):
         return
     rel = rel_to(path, proj) or ""
     globs = cfg.get("fast_check_globs") or ["src/**", "apps/**", "packages/**"]
     if not matches(rel, globs):
         return
+    only = ["--checks", ",".join(str(x) for x in mode)] if isinstance(mode, list) else []
     code, txt = run_script([str(SCRIPTS / "build_gate.py"), "--project", str(proj),
-                            "--stage", "fast", "--no-save"], 300)
+                            "--stage", "fast", "--no-save", "--source", "post-edit", *only], 300)
     if code != 0:
         out({"decision": "block",
              "reason": f"AEOM fast checks are RED after editing {rel}. Fix now, before the next edit:\n{txt[-3000:]}"})
@@ -360,8 +413,9 @@ def stop(event: dict) -> None:
             continue
         sp = proj / ".aeom" / "build_session.json"
         sess = load_json(sp)
-        stage = build_cfg(proj).get("stop_stage", "full")
-        code, txt = run_script([str(SCRIPTS / "build_gate.py"), "--project", str(proj), "--stage", stage], 1700)
+        stage = build_cfg(proj).get("stop_stage", "fast")
+        code, txt = run_script([str(SCRIPTS / "build_gate.py"), "--project", str(proj), "--stage", stage,
+                                "--source", "stop"], 1700)
         if code == 0:
             if sess.get("stop_blocks"):
                 sess["stop_blocks"] = 0

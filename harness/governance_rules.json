@@ -1,6 +1,6 @@
 {
   "$id": "aeom/harness/governance_rules.json",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Governance: specialized reviewer constraints, risk classification, approval authority, and trade-off resolution. Control is proportional to risk; routine engineering stays autonomous.",
   "reviewers": {
     "common_constraints": [
@@ -23,7 +23,8 @@
           "feasibility_matrix",
           "architecture_spec",
           "specification",
-          "acceptance_suite"
+          "acceptance_suite",
+          "increment"
         ],
         "deterministic_precursors": [
           "frontmatter_lint",
@@ -64,7 +65,8 @@
           "contract",
           "implementation",
           "spike_report",
-          "acceptance_suite"
+          "acceptance_suite",
+          "increment"
         ],
         "deterministic_precursors": [
           "test_suite",
@@ -247,20 +249,23 @@
       "trade_off_record",
       "spike_report",
       "vision",
-      "acceptance_suite"
+      "acceptance_suite",
+      "increment"
     ],
     "scope_conditions": {
-      "vision": "AIP-aeom-core-005: autonomous freeze of a vision is valid ONLY when the ingested source document carries an explicit owner approval stamp (e.g. 'v1.0 — Final. Approved baseline'), cited as [E2] evidence in the freeze ledger entry. A vision authored or materially restructured by the reasoning engine never qualifies — that freeze belongs to the named human owner."
+      "vision": "AIP-aeom-core-005: autonomous freeze of a vision is valid ONLY when the ingested source document carries an explicit owner approval stamp (e.g. 'v1.0 — Final. Approved baseline'), cited as [E2] evidence in the freeze ledger entry. A vision authored or materially restructured by the reasoning engine never qualifies — that freeze belongs to the named human owner.",
+      "product_overview": "AIP-aeom-core-011: user-facing scope is the owner's decision (decision_rights). For a project pinned to aeom_rules >= 11, a Product Overview freezes only with a valid scope matrix and the owner's current sign-off on the scope card (scripts/scope_matrix.py signoff, recording the owner's own words). check_transition.py refuses the freeze otherwise. The planning-mode actor may still perform the freeze once the sign-off exists."
     },
-    "human_gate": "implementation_initiation",
+    "human_gate": "scope_signoff_at_product_overview_freeze (AIP-aeom-core-011), then implementation_initiation",
     "preserved_invariants": [
       "Implementation remains explicitly user-initiated (workflow_routing.json#phases.implementation).",
       "Deterministic gates still run and still outrank reasoning.",
       "Evidence rules hold: an [A]-only claim cannot freeze; commission a Spike.",
       "Discovery logging is untouched.",
-      "The completed plan is presented for human review before any build."
+      "The completed plan is presented for human review before any build.",
+      "AIP-aeom-core-011: the owner signs the scope card before the Product Overview freezes; planning pauses there and nowhere else."
     ],
-    "note": "When enabled, a planning-mode actor may authorize approved_to_frozen for in-scope artifact types on the owner's standing authorization; the sole human checkpoint is implementation initiation. Set enabled=false to revert to per-freeze human approval."
+    "note": "When enabled, a planning-mode actor may authorize approved_to_frozen for in-scope artifact types on the owner's standing authorization. The human checkpoints are the scope sign-off at the Product Overview freeze (AIP-aeom-core-011) and implementation initiation. Set enabled=false to revert to per-freeze human approval."
   },
   "trade_off_resolution": {
     "trigger": "Two or more reviewers issue conflicting recommendations on the same artifact section, or a Produce step escalates a decision with material downsides on all options.",
@@ -289,7 +294,8 @@
   "spike_governance": {
     "commissioning": "Requires a falsifiable question and a time_box in SPIKE_REPORT front-matter; absent either, the Harness refuses to start the spike.",
     "budget": "Spikes are low-tier while inside their time box. Extending a time box once is medium-tier; twice is high-tier.",
-    "disposal": "Spike code is deleted after report freeze; merging spike code into implementation is a high-tier violation."
+    "disposal": "Spike code is deleted after report freeze; merging spike code into implementation is a high-tier violation.",
+    "toolchain_scaffold": "AIP-aeom-core-011: the toolchain scaffold that `build_session.py toolchain-proof` runs against (package manifest, configuration, gate scripts, empty layers, locked acceptance specs) is not spike code. It holds no feature code, it is the proven build binding, and slice 0 starts from it. Feature code written to answer a spike question is still deleted."
   },
   "review_calibration": {
     "rationale": "All specialized reviewer personas may run on the same reasoning engine and therefore correlate in their blind spots. Deterministic precursors bound this risk; they do not eliminate it. Calibration keeps humans measuring the review system itself.",
@@ -309,7 +315,11 @@
         "all specialized reviews",
         "trade_off_steel_manning",
         "discovery_triage",
-        "spike design and conclusions"
+        "spike design and conclusions",
+        "scope matrix and scope card",
+        "contradiction review per capability",
+        "findings-forward pass at slice close",
+        "knowledge curation (Knowledge Manager)"
       ]
     },
     "implementation_phase": {
@@ -322,7 +332,8 @@
         "AIP-aeom-core-007: a frozen acceptance suite that validates (acceptance.py) — every PO capability covered, error/empty-state and live items present",
         "AIP-aeom-core-007: a schema-valid .aeom/build.json with no TODO commands (the toolchain binding)",
         "AIP-aeom-core-008: external_deps.json whose fixtures are real captures (check_fixtures.py)",
-        "All of the above are computed by build_session.py readiness, which /start-implementation runs first"
+        "All of the above are computed by build_session.py readiness, which /start-implementation runs first",
+        "AIP-aeom-core-011 (aeom_rules >= 11): owner-signed scope matrix; acceptance coverage per scope cell, contract invariant and quality scenario; a green toolchain proof made with the current build.json; a cold read of every slice with no open question; e2e acceptance specs written and locked"
       ],
       "escalation_triggers": [
         "a Discovery is logged (triage returns to knowledge-phase model class or human)",
@@ -330,13 +341,17 @@
         "any high-tier change_requested",
         "the same verification check fails 3 consecutive fix attempts",
         "the evaluator fails the same acceptance item 3 times (acceptance.py prints ESCALATE)",
-        "the Stop gate stays red after 3 blocks (stop-gate-red evidence written)"
+        "the Stop gate stays red after 3 blocks (stop-gate-red evidence written)",
+        "an open BLOCKER defect (defects.py): the build stops and the owner is told",
+        "a decision that decision_rights gives to the owner (findings.py escalate)"
       ],
       "roles": {
         "implementer": "cost_efficient_permitted — a FRESH subagent per capability (no context drift), TDD red-first, follows playbooks/implement.md",
         "spec_compliance_reviewer": "knowledge_phase class — fresh context; checks the diff against the sprint contract and acceptance items: everything required is there, nothing extra",
         "code_quality_reviewer": "knowledge_phase class — fresh context; checks against stack gotcha packs (build.json#stack_packs) and contracts",
-        "evaluator": "knowledge_phase class — fresh context, cannot edit product code or tests; uses the running app like a user per playbooks/evaluate.md; the only actor that records acceptance verdicts"
+        "evaluator": "knowledge_phase class — fresh context, cannot edit product code or tests; uses the running app like a user per playbooks/evaluate.md; the only actor that records acceptance verdicts",
+        "cold_reader": "implementer class (cost-efficient permitted), fresh context, planning phase — reads one slice's context pack and nothing else, and lists what it would have to guess (playbooks/cold_read.md). It runs on the class that will build, because the question is what that class cannot infer.",
+        "qa": "knowledge_phase class, fresh context, a different model family where the budget allows — playbooks/qa.md. The evaluator is QA's exploratory layer."
       }
     },
     "never_delegated_below_knowledge_class": [
@@ -345,7 +360,9 @@
       "freeze approvals",
       "TOR resolution proposals",
       "acceptance verdicts (evaluator)",
-      "spec-compliance and code-quality review of implementation"
+      "spec-compliance and code-quality review of implementation",
+      "defect severity",
+      "knowledge curation and the findings-forward pass"
     ],
     "evaluator_principle": "AIP-aeom-core-007 [E2: Anthropic, 'Harness design for long-running application development', 2026]: a model grading its own work is lenient; a separate evaluator is easier to make skeptical than a generator is to make self-critical. Spend the strong model on judging, not only on planning."
   },
@@ -358,7 +375,7 @@
     "principle": "Deterministic Truth Before Reasoning applies to the harness's own rules: what CLAUDE.md asks, hooks and scripts enforce.",
     "layers": {
       "hooks": "aeom/hooks/aeom_hook.py via Claude Code hooks installed by scripts/install_workspace.py (live pointers, no copies). PreToolUse denies ledger edits, edits to frozen artifacts, hand state changes, edits to a frozen acceptance suite, hand-written harness evidence, and — during an active build session — edits to locked paths, build.json, external_deps.json and aeom/. PostToolUse lints artifacts and runs fast checks after code edits. Stop refuses to end a build turn on a red gate (3 attempts, then escalation).",
-      "scripts": "check_transition.py, acceptance.py, build_gate.py, build_session.py, check_fixtures.py re-check the same rules at every transition, so surfaces without hooks are still governed."
+      "scripts": "check_transition.py, acceptance.py, build_gate.py, build_session.py, check_fixtures.py re-check the same rules at every transition, so surfaces without hooks are still governed. AIP-aeom-core-011 adds scope_matrix.py, cold_read.py, defects.py, findings.py, knowledge.py and lane.py; their logs and evidence are harness-written and the hooks deny hand edits to them. The hooks also deny `git commit --no-verify` in a building project."
     },
     "failure_policy": "hooks fail OPEN (logged to <workspace>/.claude/aeom-hook-errors.log); scripts fail CLOSED.",
     "known_limits": "Bash write detection is pattern-based (best effort). Hooks run only in Claude Code sessions that load the workspace/project settings."
@@ -366,12 +383,187 @@
   "gotcha_governance": {
     "adopted_by": "AIP-aeom-core-007",
     "rule": "When a discovery freezes with a generalizable lesson, the harness appends it to knowledge/gotchas/<pack>.md as one line citing the DIS id ([E1]). This is a low-tier knowledge addition (auto-approve, ledger-free like the generated index); changing a pack's rules or deleting lines is an AIP.",
-    "consumers": "implementer and code_quality_reviewer read every pack named in build.json#stack_packs; Discovery A2 gap analysis scans all packs."
+    "consumers": "implementer and code_quality_reviewer read every pack named in build.json#stack_packs; Discovery A2 gap analysis scans all packs.",
+    "knowledge_entries": "AIP-aeom-core-011: every pack line is also a knowledge entry (scripts/knowledge.py import-gotchas). Packs stay the form the implementer reads; entries add status, sample size, scope, re-check date and usage."
   },
   "baseline_governance": {
     "adopted_by": "AIP-aeom-core-010",
     "rule": "Adding a line to knowledge/baselines/ui-quality.json is medium tier: the harness proposes it with its sources and the owner approves it (no AIP). It is appended with since = next version. Rewording or removing a line, or moving it between required and offered, is an AIP.",
     "consumers": "Brainstorm (offered items), Architecture Spec section 5 (required items, enforced by check_baseline_coverage.py in check_transition and build_session readiness), the ux reviewer and the evaluator's baseline sweep.",
-    "pinning": "project.json#ui.baseline pins the version; a later version is adopted at the project's next planning cycle."
+    "pinning": "project.json#ui.baseline pins the version; a later version is adopted at the project's next planning cycle.",
+    "backend": "AIP-aeom-core-011: knowledge/baselines/backend-quality.json works like the UI baseline, with BQ ids and project.json#backend. Its lines start with status 'proposed' and are not enforced; the owner approves each line (status 'approved'), after which it is required in the Architecture Spec §5."
+  },
+  "decision_rights": {
+    "adopted_by": "AIP-aeom-core-011",
+    "principle": "A written escalation policy, not more agents, is what removes the owner as the routine bottleneck. Anything not listed as the owner's runs autonomously and is logged.",
+    "rows": [
+      {
+        "id": "irreversible",
+        "decision": "Irreversible or hard to undo",
+        "decides": "owner",
+        "examples": "data migrations on live data, deleting records, changing a frozen contract"
+      },
+      {
+        "id": "money",
+        "decision": "Money",
+        "decides": "owner",
+        "examples": "paid services, hosting changes, anything billed to a client"
+      },
+      {
+        "id": "user_facing_scope",
+        "decision": "User-facing scope",
+        "decides": "owner",
+        "examples": "adding or cutting a feature, changing a user flow; the scope card at the Product Overview freeze"
+      },
+      {
+        "id": "security_privacy",
+        "decision": "Security and privacy",
+        "decides": "owner",
+        "examples": "auth, tenant isolation, secrets, data retention"
+      },
+      {
+        "id": "legal_regulatory",
+        "decision": "Legal or regulatory",
+        "decides": "owner",
+        "examples": "terms, consent, restricted instruments, health data"
+      },
+      {
+        "id": "production_deploy",
+        "decision": "Production deploys",
+        "decides": "owner",
+        "examples": "anything reaching real users"
+      },
+      {
+        "id": "rule_promotion",
+        "decision": "Promoting a learning to a rule",
+        "decides": "owner",
+        "examples": "a pattern becoming mandatory across projects (knowledge.py promote)"
+      },
+      {
+        "id": "aeom_change",
+        "decision": "AEOM process changes",
+        "decides": "owner",
+        "examples": "new gates, role changes, template changes (an AIP)"
+      },
+      {
+        "id": "blocker_defect",
+        "decision": "Blocker-severity QA defects",
+        "decides": "owner is told; the build stops",
+        "examples": "data leak between tenants, payment errors"
+      },
+      {
+        "id": "implementation_choice",
+        "decision": "Implementation choices within a frozen contract",
+        "decides": "agents",
+        "examples": "library choice, refactors, test structure; logged as a finding when the plan left it open"
+      },
+      {
+        "id": "non_blocking_defect",
+        "decision": "Non-blocking defects",
+        "decides": "agents",
+        "examples": "layout bugs, copy fixes; QA triages"
+      },
+      {
+        "id": "knowledge_curation",
+        "decision": "Curating knowledge entries",
+        "decides": "agents",
+        "examples": "merging duplicates, expiring stale entries; the Knowledge Manager"
+      }
+    ],
+    "when_unsure": "An agent that cannot tell which row applies escalates.",
+    "log": "scripts/findings.py escalate raises an owner decision, and answer records the owner's words and the outcome (approved_unchanged | changed | rejected) in .aeom/escalations.jsonl. Agent decisions inside a frozen contract are findings (findings.py add).",
+    "review": "At each retrospective: rows the owner always answers 'approved_unchanged' are candidates to move to the agents (harness/metrics.json#escalations)."
+  },
+  "roles": {
+    "adopted_by": "AIP-aeom-core-011",
+    "principle": "Functions, not personas: a role is its trigger, inputs, outputs and approver. Independence comes from structure: a fresh context, no access to the author's reasoning, a different model where the budget allows, and executable checks. A role stays only if it moves a metric.",
+    "knowledge_manager": {
+      "playbook": "playbooks/knowledge.md",
+      "tool": "scripts/knowledge.py",
+      "triggers": [
+        "a learning proposal from any agent",
+        "the end of each phase",
+        "a scheduled expiry check",
+        "a retrieval request"
+      ],
+      "outputs": [
+        "curated entries (knowledge/entries.json)",
+        "a one-line index (knowledge/ENTRIES.md)",
+        "a short context pack per request",
+        "a monthly report of entries added, merged, expired or never used"
+      ],
+      "write_path": "any agent proposes; only the Knowledge Manager writes; only the owner promotes an entry to a rule",
+      "guardrails": [
+        "an entry from one project stays 'observed once' and cannot become a rule",
+        "a contradicted entry is flagged, never silently edited",
+        "an entry not cited for two re-check cycles is proposed for expiry"
+      ]
+    },
+    "qa": {
+      "playbook": "playbooks/qa.md",
+      "tools": [
+        "scripts/acceptance.py",
+        "scripts/defects.py",
+        "scripts/build_gate.py"
+      ],
+      "triggers": [
+        "a frozen contract or product overview (write the acceptance suite and its locked specs)",
+        "each capability an implementer marks complete",
+        "the pre-deploy gate"
+      ],
+      "layers": [
+        "executable gates (pass or fail)",
+        "permanent invariant tests (build.json#checks.invariant)",
+        "exploratory pass by a fresh-context evaluator (playbooks/evaluate.md)"
+      ],
+      "approver": "none for routine results; a blocker stops the build and the owner is told",
+      "guardrails": [
+        "QA gets no access to the implementer's reasoning or working notes",
+        "implementers cannot edit, skip or weaken QA's tests (build.json#locked_paths)",
+        "a disputed test escalates to the owner"
+      ]
+    },
+    "staff_engineer": "Deferred by the owner on 2026-12-05 until its data is solid: cross-project comparison needs finished projects. The data it will read is recorded from now on (findings, escalations, check timings, sessions, defects, knowledge usage)."
+  },
+  "defect_severity": {
+    "adopted_by": "AIP-aeom-core-011",
+    "tool": "scripts/defects.py",
+    "blocker": {
+      "meaning": "data leak, security hole, payment error, data loss",
+      "action": "every gate stage is red: the build stops and the owner is told; resolving it needs the owner's acknowledgement"
+    },
+    "major": {
+      "meaning": "a spec requirement fails",
+      "action": "the capability's gate and the done gate are red until it is fixed"
+    },
+    "minor": {
+      "meaning": "cosmetic or edge-case issue within spec",
+      "action": "logged; fixed when convenient"
+    }
+  },
+  "change_intake": {
+    "adopted_by": "AIP-aeom-core-011",
+    "classes": {
+      "defect": "the product breaks an acceptance item",
+      "gap": "the plan missed something inside the frozen scope",
+      "new_wish": "outside the frozen scope"
+    },
+    "rule": "Every change that arrives after release is classified first (front-matter change_class on the Discovery or Increment). Defects and gaps count against the method; new wishes are a product signal and are counted apart.",
+    "increment": "A new wish, or a small gap, is planned as an Increment (templates/INCREMENT.md, playbooks/increment.md): the problem, the new acceptance items, the contract changes. It freezes like any artifact (medium tier unless a high-tier criterion applies), its items are folded into the suite through one change request (acceptance.py add-items), and the large artifacts are updated at the next milestone, not for every wish."
+  },
+  "switches": {
+    "adopted_by": "AIP-aeom-core-011",
+    "principle": "The changes of AIP-011 ship together. Each can be turned off alone, so a change that misbehaves is switched off without reverting the rest, and the effect of each can be measured by switching it off (harness/metrics.json#harness_ablation).",
+    "per_project_build_json": {
+      "reuse_results": "default true",
+      "fail_fast": "default true",
+      "stop_stage": "default fast",
+      "post_edit_checks": "default fast (all fast checks)",
+      "lanes.enabled": "default false",
+      "parallel_sprints": "default false",
+      "per check": "parallel, inputs, cache, retry, capability_cmd are opt-in"
+    },
+    "per_project_pin": "project.json#aeom_rules: the planning gates (scope sign-off, coverage per cell/invariant/scenario, toolchain proof, cold read, locked specs) apply at 11 and above. A project planned earlier is not held to them until it raises the pin.",
+    "per_run": "build_gate.py --no-reuse, --keep-going"
   }
 }

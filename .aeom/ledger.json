@@ -285,6 +285,30 @@
         "Owner sign-off 2026-12-05"
       ],
       "rationale": "High tier; owner explicitly approved and waived a separate proposal round"
+    },
+    {
+      "seq": 24,
+      "timestamp": "2026-12-05T13:26:10+00:00",
+      "artifact_id": "AIP-aeom-core-011",
+      "artifact_version": "0.1.0",
+      "from_state": null,
+      "to_state": "draft",
+      "trigger": "create",
+      "authority": "AIP-aeom-core-002 (governed registration path)",
+      "actor": "Parikshit",
+      "evidence_links": []
+    },
+    {
+      "seq": 25,
+      "timestamp": "2026-12-05T13:26:11+00:00",
+      "artifact_id": "AIP-aeom-core-011",
+      "artifact_version": "0.1.0",
+      "from_state": "draft",
+      "to_state": "review",
+      "trigger": "submit_for_review",
+      "authority": "harness_auto_on_guards_green",
+      "actor": "harness",
+      "evidence_links": []
     }
   ]
 }

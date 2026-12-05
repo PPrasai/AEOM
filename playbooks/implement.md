@@ -28,29 +28,57 @@ work starts until `build_gate.py --stage full` is green on the skeleton.
 
 For the next capability in SPECIFICATION §2 order:
 
-1. **Sprint contract.** Write `.aeom/sprints/<CAP>.md`: the acceptance item ids this capability
+1. **Sprint contract.** Read `.aeom/sprints/<sprint>.md`: the acceptance item ids this sprint
    must pass, the files/modules expected to change, the tests that will be written first, and
-   how each item will be verified. The evaluator (fresh context) reviews it and either agrees or
-   lists gaps; iterate until agreed. The contract may add *tests*; it may never change the
-   acceptance items.
+   how each item will be verified. It was written and cold-read during planning (AIP-aeom-core-011).
+   Only a project planned before that writes it here, reviewed by the evaluator. The contract may
+   add *tests*; it may never change the acceptance items. A sprint that outgrows its contract is
+   split, and the split is a finding.
 2. **Read the stack packs.** Every `knowledge/gotchas/<pack>.md` named in `build.json#stack_packs`
    goes into the implementer's context. They are prior projects' bugs; repeating one is a
    review Issue.
-3. **Implement with a fresh subagent, TDD red-first.** Brief: the sprint contract, the relevant
-   frozen contract sections, the stack packs, this playbook. For each behaviour: write the
+3. **Implement with a fresh subagent, TDD red-first.** Brief: the sprint contract, the context
+   pack (`context_pack.py build --capability <CAP>`: the acceptance items, the frozen sections that
+   name their ids, the stack packs, the matching knowledge entries), this playbook. Not the whole
+   artifacts. For each behaviour: write the
    failing test, run it and **see it fail for the expected reason**, write the minimal code, see
    it pass, commit. A test written after the code proves nothing about detection.
-4. **Stage-1 review — spec compliance** (fresh subagent). Diff vs sprint contract and acceptance
+   A plan gap the implementer may decide alone, inside a frozen contract, is a **finding**:
+   `findings.py add --slice … --where … --finding … --decision … --root-cause …`. Never silent.
+4. **Stage-1 review — spec compliance** (fresh subagent). Stages 1 and 2 (and the ux review on a
+   UI project) start together as parallel fresh contexts on the same commit. Diff vs sprint contract and acceptance
    items: everything required is present; nothing extra was built (YAGNI); every external call
    goes through a runtime schema; every data view has loading/empty/error/partial states.
 5. **Stage-2 review — code quality** (fresh subagent). Against the stack packs, the contracts'
    invariants and the rules in §3. Issues go back to step 3; the implementer never self-approves.
 6. **Gate.** `python aeom/scripts/build_gate.py --project <dir> --stage full` must be green.
+   Cheap groups run first and the run stops at the first red group; after a fix,
+   `--only-failed` re-runs what was red, then one complete run confirms. A check already green on
+   the same tree is reused, so the orchestrator reads the saved evidence instead of running the
+   gate again after the implementer's green run.
 7. **Evaluate.** Hand the capability to the evaluator (`playbooks/evaluate.md`). Failed items
    come back with the evaluator's report as the next task list. Three failures of the same item
    ⇒ escalate (acceptance.py prints `ESCALATE`).
-8. **Capability done** when `build_gate.py --stage capability --capability <CAP>` is green.
-   Commit, append a progress note, move to the next capability.
+8. **Capability done** when `build_gate.py --stage capability --capability <CAP>` is green
+   (no open major defect on it). Commit, append a progress note, move to the next capability.
+
+**Background lanes (off by default).** With `build.json#lanes.enabled`, `lane.py run` verifies the
+capability's commit in its own worktree while the implementer starts the next capability. A red
+lane goes to the top of the implementer's queue. A capability that depends on a red one waits.
+The capability closes with `build_gate.py --stage capability --lane-evidence <file>`.
+
+**Two implementers (off by default).** With `build.json#parallel_sprints`, two sprints whose
+contracts list no file in common may run at once, each in its own git worktree.
+
+## 2a. Slice close (AIP-aeom-core-011)
+
+1. Run the whole e2e suite once, across every width and locale, then the slower checks. No whole
+   e2e run inside a sprint: sprints run the specs they add or change.
+2. One combined review and one evaluator pass for the slice, on a committed tree.
+3. **Apply findings forward.** `findings.py forward --slice <n>` lists the slice's findings by
+   class. On the knowledge-phase model, search the slices not built yet for the same classes and
+   fix them in one batched change request per artifact. The next slice should not find them again.
+4. Propose the lessons to the Knowledge Manager (`knowledge.py propose`); fix every flaky check.
 
 ## 3. Rules the code must follow (each one is a past project's bug)
 
@@ -85,6 +113,8 @@ For the next capability in SPECIFICATION §2 order:
 - End a turn on a red gate (the Stop hook blocks; three blocks ⇒ escalation).
 - Patch around missing knowledge. Missing or wrong knowledge ⇒ `templates/DISCOVERY_LOG.md`
   with `root_cause` and `found_by`, pause the capability.
+- Commit with `--no-verify` (the hooks deny it), or decide alone what
+  `governance_rules.json#decision_rights` gives to the owner (`findings.py escalate`).
 
 ## 5. Finish
 

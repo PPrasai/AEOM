@@ -1,6 +1,6 @@
 {
   "$id": "aeom/harness/workflow_routing.json",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Harness project-initialization routing. Classifies the initiating input deterministically where possible, then dispatches the matching route. Reasoning engines execute steps; the Harness owns sequencing, gates, and state.",
   "input_classification": {
     "order": [
@@ -63,7 +63,7 @@
           "action": "qa_loop",
           "playbook": "playbooks/brainstorm.md",
           "config": {
-            "question_source": "VISION.md section 4 + PRODUCT_OVERVIEW.md section 9",
+            "question_source": "VISION.md section 4 + PRODUCT_OVERVIEW.md section 9 + the unanswered cells of .aeom/scope_matrix.json (AIP-011)",
             "batch_size_max": 5,
             "max_iterations": 4,
             "exit_condition": "blocking_open_questions == 0",
@@ -75,7 +75,7 @@
           "capability": "produce",
           "action": "instantiate_template",
           "template": "templates/PRODUCT_OVERVIEW.md",
-          "detail": "Draft Product Overview from Vision + Q&A resolutions. Every unresolved non-blocking question carries into its section 9 with an owner."
+          "detail": "Draft Product Overview from Vision + Q&A resolutions. Every unresolved non-blocking question carries into its section 9 with an owner. AIP-011: fill .aeom/scope_matrix.json (every role x thing x lifecycle event answered in, out or not applicable) with the overview; scope_matrix.py validate."
         },
         {
           "id": "V4",
@@ -84,7 +84,7 @@
             "product",
             "ux"
           ],
-          "gate": "PRODUCT_OVERVIEW reaches state 'approved'"
+          "gate": "PRODUCT_OVERVIEW reaches state 'approved'; then the owner signs the scope card (scope_matrix.py card, signoff) before it freezes (AIP-011)"
         },
         {
           "id": "V5",
@@ -128,7 +128,7 @@
           "capability": "produce",
           "action": "instantiate_template",
           "template": "templates/PRODUCT_OVERVIEW.md",
-          "detail": "Map provided overview into the master mold without inventing content; gaps become section 9 entries, not fabrications."
+          "detail": "Map provided overview into the master mold without inventing content; gaps become section 9 entries, not fabrications. AIP-011: fill .aeom/scope_matrix.json from the overview; an unanswerable cell is a section 9 question for the owner."
         },
         {
           "id": "D2",
@@ -142,7 +142,7 @@
           "reviewers": [
             "product"
           ],
-          "gate": "PRODUCT_OVERVIEW reaches state 'approved'",
+          "gate": "PRODUCT_OVERVIEW reaches state 'approved'; then the owner signs the scope card (scope_matrix.py card, signoff) before it freezes (AIP-011)",
           "detail": "Single-domain confirmation review; no exploratory Q&A."
         },
         {
@@ -186,7 +186,7 @@
           "id": "A2",
           "capability": "discover",
           "playbook": "playbooks/discover.md",
-          "detail": "Gap analysis pass over the draft architecture: missing requirements, hidden assumptions, missing APIs."
+          "detail": "Gap analysis pass over the draft architecture: missing requirements, hidden assumptions, missing APIs. AIP-011: re-check the scope matrix against the draft architecture (a role, thing or event the architecture introduces must be answered), and run context_pack.py ids for rules stated in more than one artifact."
         },
         {
           "id": "A3",
@@ -213,7 +213,7 @@
     },
     "contracts_and_implementation_strategy": {
       "entry_condition": "ARCHITECTURE_SPEC state == 'frozen'",
-      "description": "Contracts (OpenAPI, schemas, events) and implementation strategy per ARCHITECTURE_SPEC sections 7-8. Project-specific templates derived at this point. AIP-aeom-core-007/008 add three build-loop artifacts produced here: the acceptance suite (ACC + acceptance.json), the build binding (.aeom/build.json, the machine-readable half of SPECIFICATION §5), and the external reality manifest (.aeom/external_deps.json with REAL captured fixtures).",
+      "description": "Contracts (OpenAPI, schemas, events) and implementation strategy per ARCHITECTURE_SPEC sections 7-8. Project-specific templates derived at this point. AIP-aeom-core-007/008 add three build-loop artifacts produced here: the acceptance suite (ACC + acceptance.json), the build binding (.aeom/build.json, the machine-readable half of SPECIFICATION §5), and the external reality manifest (.aeom/external_deps.json with REAL captured fixtures). AIP-aeom-core-011 adds: acceptance coverage per scope cell, contract invariant and quality scenario; e2e items written as locked specs; sprint contracts written here, not during the build; a toolchain proof; a cold read of every slice.",
       "exit": "When contracts and implementation strategy are frozen, the Harness STOPS and reports 'implementation-ready' to the user. It does not proceed.",
       "steps": [
         {
@@ -231,7 +231,7 @@
           "id": "C3",
           "capability": "produce",
           "template": "templates/ACCEPTANCE_SUITE.md",
-          "detail": "acceptance.py init, then write every item: functional, ui_state, error_state/empty_state, interaction side-effects, live items, property items for contract invariants. acceptance.py validate + seal.",
+          "detail": "acceptance.py init, then write every item: functional, ui_state, error_state/empty_state, interaction side-effects, live items, property items for contract invariants. acceptance.py validate + seal. AIP-011: each item names its scope_cells, invariants and qa ids; every e2e item's spec file is written now under a locked path, on the real user path (no sign-in shortcut); a browser item states its `judgement`.",
           "reviewers": [
             "product",
             "quality",
@@ -242,7 +242,18 @@
           "id": "C4",
           "capability": "produce",
           "template": "templates/SPECIFICATION.md",
-          "detail": "Implementation strategy; slice 0 is the walking skeleton; every slice lists its acceptance item ids. Bind .aeom/build.json (templates/build.json) with no TODOs."
+          "detail": "Implementation strategy; slice 0 is the walking skeleton; every slice lists its acceptance item ids. Bind .aeom/build.json (templates/build.json) with no TODOs. AIP-011: write the sprint contracts for each slice (.aeom/sprints/, at most about six acceptance items each) and the toolchain scaffold (manifest, configuration, gate scripts, empty layers; from a starter if one exists)."
+        },
+        {
+          "id": "C4a",
+          "capability": "validate",
+          "detail": "AIP-011: build_session.py toolchain-proof runs build.json#init, #smoke and the whole full stage on the scaffold. A command that cannot run is a plan error found now, not in slice 0."
+        },
+        {
+          "id": "C4b",
+          "capability": "review",
+          "playbook": "playbooks/cold_read.md",
+          "detail": "AIP-011: for each slice, context_pack.py build, then a fresh implementer-class reader lists what it would have to guess. Fix the plan or record the answer; cold_read.py record with no open question. Then one contradiction review per capability (playbooks/review.md)."
         },
         {
           "id": "C5",
@@ -252,7 +263,7 @@
       ]
     },
     "implementation": {
-      "entry_condition": "EXPLICIT_USER_INITIATION - this phase is never entered autonomously, regardless of how green the gates are. Preconditions the Harness verifies before accepting the user's go: all depends_on artifacts frozen+, contracts machine-validatable, every quality-attribute scenario has an executable check, implementation strategy frozen. AIP-aeom-core-007/008: computed by `build_session.py readiness` (frozen ACC that validates, build.json without TODOs, real fixtures).",
+      "entry_condition": "EXPLICIT_USER_INITIATION - this phase is never entered autonomously, regardless of how green the gates are. Preconditions the Harness verifies before accepting the user's go: all depends_on artifacts frozen+, contracts machine-validatable, every quality-attribute scenario has an executable check, implementation strategy frozen. AIP-aeom-core-007/008: computed by `build_session.py readiness` (frozen ACC that validates, build.json without TODOs, real fixtures). AIP-aeom-core-011 (aeom_rules >= 11): readiness also requires the signed scope matrix, the toolchain proof, the cold reads and the locked specs.",
       "description": "Realize frozen knowledge as software. Model tiering applies per governance_rules.json#model_tiering: cost-efficient models are permitted here because deterministic gates now carry the correctness burden. Mid-implementation discoveries pause the loop and escalate per playbooks/discover.md.",
       "note": "Rationale: separating spec-building from implementation is both a governance gate (Knowledge Before Code gets a human checkpoint) and a cost structure (expensive reasoning upstream where ambiguity lives, cheap execution downstream where gates are deterministic).",
       "steps": [
@@ -270,13 +281,18 @@
           "id": "I2",
           "capability": "implement",
           "playbook": "playbooks/implement.md",
-          "detail": "Slice 0 walking skeleton, then one capability at a time: sprint contract -> fresh implementer subagent (TDD red-first) -> spec-compliance review -> code-quality review -> build_gate capability."
+          "detail": "Slice 0 walking skeleton, then one capability at a time: sprint contract -> fresh implementer subagent (TDD red-first) -> spec-compliance review -> code-quality review -> build_gate capability. AIP-011: the sprint contract comes from planning; the implementer's brief is the context pack (context_pack.py); a plan gap decided inside a frozen contract is a finding (findings.py add); reviews start together as parallel fresh contexts."
         },
         {
           "id": "I3",
           "capability": "evaluate",
           "playbook": "playbooks/evaluate.md",
-          "detail": "Independent evaluator exercises the running app against the capability's acceptance items; verdicts via acceptance.py mark with evidence. Failures return to I2 with the evaluator's report."
+          "detail": "Independent evaluator exercises the running app against the capability's acceptance items; verdicts via acceptance.py mark with evidence. Failures return to I2 with the evaluator's report. AIP-011: a failure is also a defect with severity, reproduction and the clause violated (defects.py); a blocker stops the build."
+        },
+        {
+          "id": "I3a",
+          "action": "slice_close",
+          "detail": "AIP-011: at each slice close run the whole e2e once, then findings.py forward --slice <n> and fix the same error classes in the slices not built yet (one batched change request per artifact, knowledge-phase model). Propose lessons to the Knowledge Manager (knowledge.py propose)."
         },
         {
           "id": "I4",
@@ -289,6 +305,29 @@
           "detail": "build_session.py end --note (refuses a red gate without --red-ack). Metrics: report_metrics.py --save."
         }
       ]
+    },
+    "change_intake": {
+      "adopted_by": "AIP-aeom-core-011",
+      "entry_condition": "A change arrives after release.",
+      "steps": [
+        {
+          "id": "R1",
+          "action": "classify",
+          "detail": "defect | gap | new_wish (governance_rules.json#change_intake). A defect is logged with defects.py; a gap or a contradiction in frozen knowledge is a Discovery with change_class and found_in: release."
+        },
+        {
+          "id": "R2",
+          "capability": "produce",
+          "template": "templates/INCREMENT.md",
+          "playbook": "playbooks/increment.md",
+          "detail": "A new wish or a small gap becomes an Increment: problem, acceptance items, contract changes. Review (product, quality), freeze."
+        },
+        {
+          "id": "R3",
+          "action": "fold_in",
+          "detail": "One change request on the acceptance suite citing the increment; acceptance.py add-items; seal, re-freeze. Build it as one sprint. The large artifacts are updated at the next milestone."
+        }
+      ]
     }
   },
   "global_rules": [
@@ -297,6 +336,8 @@
     "Deterministic validation always executes before reasoning-based review on the same artifact.",
     "All state transitions are appended to the project state ledger (schemas/state_ledger.schema.json).",
     "The active project profile (harness/project_profiles.json, recorded in <project>/.aeom/project.json) modulates reviewer sets, spike thresholds, and discovery cadence - never state-machine, evidence, or high-tier governance rules.",
-    "IMPLEMENTATION IS A SEPARATE, USER-INITIATED STEP. The Harness never begins implementation autonomously; it reports readiness and waits."
+    "IMPLEMENTATION IS A SEPARATE, USER-INITIATED STEP. The Harness never begins implementation autonomously; it reports readiness and waits.",
+    "AIP-aeom-core-011: user-facing scope is signed by the owner on the scope card before the Product Overview freezes; planning pauses there and nowhere else.",
+    "AIP-aeom-core-011: each rule is stated once, under a stable id, and cited by that id elsewhere; context packs are built from those ids."
   ]
 }

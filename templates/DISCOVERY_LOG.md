@@ -14,6 +14,9 @@ root_cause: ""             # AIP-007: external_api_reality | silent_failure | ui
                            #          environment | spec_error | performance_budget | compatibility | other
 found_by: ""               # AIP-007: planning | implementer | reviewer | evaluator | owner | production
                            #          (owner/production = escaped the build loop; counted in metrics)
+change_class: ""           # AIP-011: defect | gap | new_wish  (a new wish is not a miss; counted apart)
+found_in: ""               # AIP-011: planning | build | release
+matches_entry: ""          # AIP-011: KE-nnnn if a knowledge entry already described this (a repeat mistake)
 ---
 
 # Discovery — <short title>
@@ -24,6 +27,10 @@ found_by: ""               # AIP-007: planning | implementer | reviewer | evalua
 > 2. If the affected upstream artifact is `frozen`+, this Discovery is the evidence attached to its `change_requested` transition.
 > 3. Distinguish fact from proposal: §2 is what was *observed* (evidence-tagged), §4 is what you *suggest* — governance decides.
 > 4. **(AIP-aeom-core-007)** Classify `root_cause` and `found_by`. If it was found by the owner or in production, §6 must name the acceptance item class that would have caught it, and the item must be added to the suite (via change request if the ACC is frozen).
+
+> 5. **(AIP-aeom-core-011)** Classify `change_class` and `found_in`. A small plan gap the implementer may decide
+>    alone inside a frozen contract is a finding (`findings.py add`), not a Discovery. Propose the lesson to the
+>    Knowledge Manager (`knowledge.py propose`).
 
 ## 1. What Was Being Attempted
 
