@@ -48,7 +48,11 @@
           "priority": {"enum": ["must", "should"]},
           "requires_live": {"type": "boolean", "description": "true ⇒ must pass at least once against the REAL external service, not mocks (AIP-aeom-core-008)."},
           "property": {"type": "string", "description": "For verify_by=property_test: the universally-quantified rule (FOR ALL … SHALL …)."},
-          "trace": {"type": "array", "items": {"type": "string"}, "description": "Upstream sections this item realizes, e.g. ['PO §4 CAP-003', 'CON-x-002 I-04']."}
+          "trace": {"type": "array", "items": {"type": "string"}, "description": "Upstream sections this item realizes, e.g. ['PO §4 CAP-003', 'CON-x-002 I-04']."},
+          "scope_cells": {"type": "array", "items": {"type": "string", "pattern": "^SM-[0-9]{3,}$"}, "description": "AIP-011. Scope matrix cells (.aeom/scope_matrix.json) this item proves. Every in-scope cell needs a must item."},
+          "invariants": {"type": "array", "items": {"type": "string", "pattern": "^CON-[a-z0-9-]+-[0-9]{3,}#I-[0-9]+$"}, "description": "AIP-011. Contract invariants this item proves, as '<CON id>#I-nn'."},
+          "qa": {"type": "array", "items": {"type": "string", "pattern": "^QA-[0-9]+$"}, "description": "AIP-011. Architecture Spec §5 scenarios this item proves."},
+          "judgement": {"type": "string", "minLength": 10, "description": "AIP-011. For verify_by=evaluator_browser: why this item cannot be a scripted, locked acceptance spec. Items without one are written as specs during planning."}
         },
         "allOf": [
           {"if": {"properties": {"verify_by": {"const": "property_test"}}}, "then": {"required": ["property", "check"]}},

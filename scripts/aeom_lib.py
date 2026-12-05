@@ -35,6 +35,7 @@ TYPE_PREFIX = {
     "spike_report": "SPK",
     "aeom_improvement_proposal": "AIP",
     "acceptance_suite": "ACC",           # AIP-aeom-core-007
+    "increment": "INC",                  # AIP-aeom-core-011
 }
 
 TEMPLATE_FOR_TYPE = {
@@ -48,6 +49,7 @@ TEMPLATE_FOR_TYPE = {
     "contract": "CONTRACT.md",           # AIP-aeom-core-005
     "specification": "SPECIFICATION.md",  # AIP-aeom-core-005
     "acceptance_suite": "ACCEPTANCE_SUITE.md",  # AIP-aeom-core-007
+    "increment": "INCREMENT.md",         # AIP-aeom-core-011
 }
 
 # States in which knowledge is settled (state-machine invariant 4).
@@ -184,6 +186,19 @@ def artifacts_by_type(proj: Path, atype: str) -> list[tuple[Path, dict]]:
     return [(p, fm) for p, fm in iter_artifacts(proj) if fm.get("artifact_type") == atype]
 
 
+def live_artifacts(proj: Path, atype: str) -> list[tuple[Path, dict]]:
+    """One (path, front-matter) per live artifact of a type: superseded and rejected ones are left out, and when
+    several files carry one artifact_id (version snapshots) the file named exactly <id>.md is the live one."""
+    by_id: dict[str, tuple[Path, dict]] = {}
+    for p, fm in artifacts_by_type(proj, atype):
+        if fm.get("state") in {"superseded", "rejected"}:
+            continue
+        aid = fm["artifact_id"]
+        if aid not in by_id or p.name == f"{aid}.md":
+            by_id[aid] = (p, fm)
+    return [by_id[k] for k in sorted(by_id)]
+
+
 def canonical_hash(obj) -> str:
     import hashlib
     data = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -222,3 +237,131 @@ def validate_against(schema_name: str, instance) -> list[str]:
     v = cls(schema)
     return [f"{'/'.join(str(x) for x in e.absolute_path) or '<root>'}: {e.message}"
             for e in sorted(v.iter_errors(instance), key=lambda e: list(e.absolute_path))]
+
+
+# ---------------------------------------------------------------------------
+# AIP-aeom-core-011 helpers: rule pinning, append-only logs, tree fingerprints.
+# ---------------------------------------------------------------------------
+
+RULES_011 = 11   # project.json#aeom_rules >= 11: the planning gates of AIP-aeom-core-011 are enforced
+
+
+def project_config(proj: Path) -> dict:
+    p = Path(proj) / ".aeom" / "project.json"
+    try:
+        return load_json(p)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def rules_level(proj: Path) -> int:
+    """The harness rule level a project is pinned to (project.json#aeom_rules, written by init_project).
+    A project planned before a rule existed is not held to it: it adopts the rule at its next planning cycle
+    by raising the pin (the same idea as project.json#ui.baseline, AIP-aeom-core-010)."""
+    try:
+        return int(project_config(proj).get("aeom_rules") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def append_jsonl(path: Path, rec: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    out: list[dict] = []
+    if not Path(path).exists():
+        return out
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+def write_json_atomic(path: Path, obj) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def git(cwd: Path, *args: str, timeout: int = 120) -> str | None:
+    """stdout of a git command, or None when git fails or cwd is not in a repository."""
+    import subprocess
+    try:
+        p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout)
+    except Exception:  # noqa: BLE001
+        return None
+    return p.stdout if p.returncode == 0 else None
+
+
+def _sha(data: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def _is_harness_path(rel: str) -> bool:
+    return ("/" + rel).find("/.aeom/") != -1
+
+
+def list_files(root: Path) -> list[str]:
+    """Product files under root, posix-relative: tracked plus untracked-not-ignored when root is in git,
+    else a walk that skips the usual dependency and build folders. The harness folder .aeom/ is never product."""
+    out = git(root, "ls-files", "-c", "-o", "--exclude-standard", "-z", "--", ".")
+    if out is not None:
+        files = [f for f in out.split("\0") if f]
+    else:
+        import os
+        skip = {".git", "node_modules", ".next", "dist", "build", "__pycache__", ".venv", "venv", "coverage"}
+        files = []
+        for d, dirs, names in os.walk(root):
+            dirs[:] = [x for x in dirs if x not in skip]
+            for n in names:
+                files.append(str((Path(d) / n).relative_to(root)).replace("\\", "/"))
+    return sorted({f for f in files if not _is_harness_path(f)})
+
+
+def inputs_fingerprint(root: Path, globs: list[str]) -> str:
+    """Hash of the content of every product file under root that matches one of the globs."""
+    import fnmatch
+    import hashlib
+    h = hashlib.sha256()
+    for f in list_files(root):
+        if any(fnmatch.fnmatch(f, g) or fnmatch.fnmatch(f, g.rstrip("/*") + "/*") for g in globs):
+            p = root / f
+            try:
+                h.update(f.encode("utf-8") + b"\0" + _sha(p.read_bytes()).encode() + b"\n")
+            except OSError:
+                h.update(f.encode("utf-8") + b"\0gone\n")
+    return "in:" + h.hexdigest()
+
+
+def tree_fingerprint(root: Path) -> str | None:
+    """Identity of the product tree at root: HEAD + the uncommitted diff + untracked files. None outside git
+    (no fingerprint, so nothing is ever reused there). Two runs with the same fingerprint saw the same code."""
+    import hashlib
+    top = git(root, "rev-parse", "--show-toplevel")
+    head = git(root, "rev-parse", "HEAD")
+    if not top or not head:
+        return None
+    top_p = Path(top.strip())
+    h = hashlib.sha256(head.strip().encode())
+    diff = git(top_p, "diff", "HEAD", "--binary", "--no-renames", "--", ".", ":(exclude).aeom",
+               ":(exclude)**/.aeom/**")
+    if diff is None:
+        return None
+    h.update(diff.encode("utf-8", errors="replace"))
+    others = git(top_p, "ls-files", "-o", "--exclude-standard", "-z", "--", ".")
+    for f in sorted(x for x in (others or "").split("\0") if x and not _is_harness_path(x)):
+        try:
+            h.update(f.encode("utf-8") + b"\0" + _sha((top_p / f).read_bytes()).encode() + b"\n")
+        except OSError:
+            h.update(f.encode("utf-8") + b"\0gone\n")
+    return "tree:" + h.hexdigest()

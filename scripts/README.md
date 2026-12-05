@@ -14,16 +14,25 @@ Each tool is deterministic: same inputs → same verdict, exit code 0/1, `--json
 | `report_metrics.py [--workspace <dir>] [--project <slug>] [--save]` | Compute the health metrics defined in `harness/metrics.json` from ledgers + artifact evidence tags. `--save` writes to `<project>/.aeom/metrics/<date>.json`. |
 | `build_knowledge_index.py [--workspace <dir>]` | Index all settled artifacts (frozen/implemented/verified/superseded/rejected) across projects into `aeom/knowledge/index.json` + `INDEX.md`, so institutional knowledge is findable rather than write-only. |
 | `acceptance.py init|validate|seal|mark|status|stale --project <dir>` | The acceptance suite (AIP-007): scaffold from the PO, validate coverage/placeholders/hash, seal before review, record evaluator verdicts with evidence and the git commit, report status, list PASSes made stale by a later change to their slice's files (`--stage done` is red while any exist). |
-| `build_gate.py --project <dir> --stage fast|full|capability|done` | Run the checks bound in `.aeom/build.json` cumulatively, plus acceptance and fixtures at the later stages; writes `.aeom/evidence/gate-*.json`. Required evidence for `implementation_complete`/`verification_passed` on a specification. |
-| `build_session.py readiness|start|end|status --project <dir>` | Implementation readiness gate; session start (init, smoke, orientation, activates hook locks) and end (progress note; refuses a red gate without `--red-ack`). |
+| `build_gate.py --project <dir> --stage fast|full|capability|done` | Run the checks bound in `.aeom/build.json` cumulatively, plus acceptance and fixtures at the later stages; writes `.aeom/evidence/gate-*.json`. Required evidence for `implementation_complete`/`verification_passed` on a specification. AIP-011: cheap groups first and stop at the first red group (`--keep-going`), reuse of green results on an unchanged tree (`--no-reuse`), parallel checks, flaky retries, `--only-failed`, `--checks`, capability narrowing, timings for every run. |
+| `build_session.py readiness|start|end|status|toolchain-proof --project <dir>` | AIP-011: `toolchain-proof` runs init, smoke and the full stage on the scaffold; readiness requires it, the signed scope matrix, the cold reads and the locked specs for projects pinned to `aeom_rules >= 11`. Implementation readiness gate; session start (init, smoke, orientation, activates hook locks) and end (progress note; refuses a red gate without `--red-ack`). |
 | `check_fixtures.py validate|capture --project <dir>` | External reality manifest (AIP-008): refuse missing/reconstructed fixtures and missing runtime schemas; `capture` records a real HTTP response with provenance. |
 | `retrofit_project.py --project <dir> | --all [--dry-run]` | Add build.json, external_deps.json, a draft ACC and progress.md to a project planned before AIP-007, without touching existing artifacts; lists remaining knowledge work. |
 | `install_workspace.py [--workspace <dir>] [--dry-run]` | Install live pointer skills, the `@aeom/CLAUDE.md` import and the enforcement hooks (AIP-006). Idempotent. |
+| `scope_matrix.py init|validate|card|signoff|status --project <dir>` | AIP-011. Who can do what to which thing: every role × thing × lifecycle event answered; renders the scope card; records the owner's sign-off, which the Product Overview freeze requires. |
+| `cold_read.py record|status --project <dir>` | AIP-011. Records what a fresh implementer-class reader would have to guess, per slice; readiness needs a record with no open question made against the current plan. |
+| `context_pack.py build|ids --project <dir>` | AIP-011. Builds the minimum context for one capability or slice from the ids it names; lists rules stated in more than one artifact. |
+| `findings.py add|list|stats|forward|escalate|answer --project <dir>` | AIP-011. The implementer's plan-correction log with root-cause classes, the forward pass at slice close, and owner escalations with their outcome. |
+| `defects.py add|resolve|list --project <dir>` | AIP-011. QA defect log: severity, reproduction, clause violated. An open blocker turns every gate stage red; a major blocks its capability. |
+| `knowledge.py propose|curate|promote|contradict|pack|cite|expire-check|report|index|import-gotchas` | AIP-011. The Knowledge Manager's tool: curated entries with status, sample size, scope and re-check date; context packs; usage; expiry. |
+| `lane.py run|status --project <dir>` | AIP-011. Background gate on one commit in its own worktree. Off unless `build.json#lanes.enabled`. |
+| `knowledge_vcs.py init|snapshot|log --project <dir>` | AIP-011. Local git history for a project's `.aeom/` when the product repo does not track it; `check_transition.py` commits after each state change. |
+| `starter.py snapshot|list|apply` | AIP-011. Keep a green walking skeleton per stack and copy it into a new project. |
 | `aeom_lib.py` | Shared helpers (front-matter parsing, surgical scalar edits preserving comments, ledger lookup, semver bumps). Not a CLI. |
 
 ## Self-test
 
-`python aeom/tests/test_build_loop.py` (add `AEOM_TEST_NETWORK=1` for a real capture) builds a throwaway project and exercises every rule above through the real scripts and the real hook launcher.
+`python aeom/tests/test_build_loop.py` (add `AEOM_TEST_NETWORK=1` for a real capture) builds a throwaway project and exercises every rule above through the real scripts and the real hook launcher. `python aeom/tests/test_aip011.py` does the same for the AIP-011 tools and gate-runner behaviour.
 
 ## Planned
 

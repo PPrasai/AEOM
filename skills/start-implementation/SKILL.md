@@ -29,7 +29,9 @@ Run `python3 aeom/scripts/build_session.py readiness --project <dir>` and report
 checked. It requires: PO, architecture, specification and contracts frozen; a frozen
 acceptance suite that validates (every capability covered, error/empty-state and live items);
 a `.aeom/build.json` with no TODO commands; real captured fixtures for every external
-endpoint (`check_fixtures.py`); no open blocking discoveries.
+endpoint (`check_fixtures.py`); no open blocking discoveries. For a project pinned to
+`aeom_rules >= 11` (AIP-aeom-core-011) it also requires the owner-signed scope matrix, a green
+toolchain proof, a cold read of every slice and the locked acceptance specs.
 
 **Project planned before these rules existed?** Run
 `python3 aeom/scripts/retrofit_project.py --project <dir>`. It adds the missing scaffolding
@@ -51,18 +53,33 @@ check and prints orientation. A red smoke is the first task.
 Follow `aeom/playbooks/implement.md` exactly:
 
 1. **Slice 0, the walking skeleton**, until `build_gate.py --stage full` is green.
-2. **Then one capability at a time:** sprint contract agreed with the evaluator, then a
+2. **Then one capability at a time:** the sprint contract from `.aeom/sprints/` (written in
+   planning; only an older project writes it now, agreed with the evaluator), then a
    **fresh implementer subagent** (cost-efficient model allowed) briefed with the sprint
-   contract, the contract sections it touches, every stack pack in `build.json#stack_packs`
-   (`aeom/knowledge/gotchas/`), and the playbook. It works TDD red-first.
-3. **Two-stage review by fresh subagents on the strongest model:** spec compliance (nothing
-   missing, nothing extra), then code quality (stack packs, contracts, playbook §3 rules).
-4. `build_gate.py --stage full`.
+   contract, the context pack (`context_pack.py build --capability <CAP>`: its acceptance
+   items, the frozen sections that name their ids, the stack packs, the matching knowledge
+   entries) and the playbook. It works TDD red-first and logs every plan gap it decides
+   alone as a finding (`findings.py add`).
+3. **Review by fresh subagents on the strongest model, started together:** spec compliance
+   (nothing missing, nothing extra) and code quality (stack packs, contracts, playbook §3
+   rules); ux as well on a UI project. Where the owner asked for lighter ceremony, one
+   combined review per slice.
+4. `build_gate.py --stage full`. Cheap groups run first and the run stops at the first red
+   group; `--only-failed` re-runs what was red; a check green on the same tree is reused, so
+   I read the implementer's saved evidence instead of running the gate again.
 5. **Independent evaluator** (fresh subagent, strongest model, read-only on the product) runs
    `aeom/playbooks/evaluate.md` against the capability's acceptance items in the running app,
    writes evidence and records verdicts with `acceptance.py mark`. Failures go back to step 2
    as the next task list.
 6. Capability done when `build_gate.py --stage capability --capability <CAP>` is green; commit.
+7. **At each slice close** (`implement.md` §2a): the whole e2e once, one evaluator pass,
+   `findings.py forward --slice <n>` and the fixes to the slices not built yet, lessons
+   proposed to the Knowledge Manager (`knowledge.py propose`).
+
+Failures the evaluator or QA finds are defects with a severity (`defects.py`, `playbooks/qa.md`).
+An open **blocker** makes every gate red: I stop the build and tell you first.
+Background lanes (`lane.py`) and two implementers at once are off unless `build.json` enables
+them.
 
 When spawning subagents in Claude Code, set the reviewer/evaluator model explicitly (e.g.
 `model: opus`) and the implementer's to the cost-efficient class.
@@ -73,8 +90,10 @@ Missing or contradicted knowledge stops the affected capability: log
 `templates/DISCOVERY_LOG.md` (set `root_cause` and `found_by`), route per
 `playbooks/discover.md`, never patch silently. Escalate to the knowledge-phase model or to the
 user when: a Discovery is logged, a Trade-off Record opens, a high-tier change is requested,
-the same check fails 3 times, an acceptance item fails 3 times (`ESCALATE`), or the Stop gate
-stays red after 3 blocks.
+the same check fails 3 times, an acceptance item fails 3 times (`ESCALATE`), the Stop gate
+stays red after 3 blocks, a blocker defect is open, or the decision is the owner's
+(`governance_rules.json#decision_rights`; I record it with `findings.py escalate` and the
+answer with `findings.py answer`).
 
 ## 5. Finish
 

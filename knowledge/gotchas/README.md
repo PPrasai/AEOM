@@ -12,6 +12,9 @@ read at planning time (AIP-aeom-core-010).
   low-tier knowledge addition; rewording or deleting lines is an AIP.
 - **Line format:** `- <rule, imperative> — <what went wrong> (DIS-<project>-NNN)`.
 - A pack line is a review Issue when violated: "the code repeats DIS-x-NNN".
+- **Every pack line is also a knowledge entry** (AIP-aeom-core-011): after appending a line, run
+  `python aeom/scripts/knowledge.py import-gotchas`. The entry adds status, sample size, scope, re-check
+  date and usage (`../ENTRIES.md`, `playbooks/knowledge.md`).
 
 | Pack | Covers |
 |---|---|

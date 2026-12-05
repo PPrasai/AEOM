@@ -17,8 +17,10 @@ You (the agent reading this) are operating inside an AEOM workspace. Your role i
 ## Starting a new project
 
 ```
-python aeom/scripts/init_project.py "<Project Name>" --route vision|overview --profile lightweight|standard|full --owner "<name>" [--ui web|none] [--ui-traits pwa,offline]
+python aeom/scripts/init_project.py "<Project Name>" --route vision|overview --profile lightweight|standard|full --owner "<name>" [--ui web|none] [--ui-traits pwa,offline] [--traits multi-tenant] [--knowledge-vcs local] [--starter <name>]
 ```
+
+A new project is pinned to `aeom_rules: 11` (`.aeom/project.json`): the planning gates of AIP-aeom-core-011 apply to it. A project planned earlier is not held to them until it raises the pin at its next planning cycle.
 
 A project with a user interface (`--ui web`, the default) inherits the UI quality baseline `aeom/knowledge/baselines/ui-quality.md` (AIP-aeom-core-010). Its Required items must be covered in the Architecture Spec §5, and its Offered items are put to the owner during Brainstorm.
 
@@ -41,6 +43,21 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
   - Propose new `knowledge/baselines/ui-quality.json` lines or `knowledge/recipes/` entries, each with its sources.
   - The owner approves each line before it is appended, with `since` set to the next version. Then run `python aeom/scripts/check_baseline_coverage.py --render`.
 
+- **Knowledge Manager duties** (AIP-aeom-core-011, `playbooks/knowledge.md`): curate open proposals at the end of each phase (`knowledge.py proposals`, `curate`); monthly and at project close run `knowledge.py expire-check` and `knowledge.py report` for the owner.
+- **At each slice close:** `findings.py forward --slice <n>` and fix the same error classes in the slices not built yet.
+
+## Planning gates, roles and change intake (AIP-aeom-core-011)
+
+- **The owner signs the scope.** Fill `.aeom/scope_matrix.json` with the Product Overview (every role × thing × lifecycle event), render the card (`scope_matrix.py card`), show it to the owner and record their own words (`scope_matrix.py signoff`). Never sign for them. The Product Overview does not freeze without it. This is the one pause in autonomous planning.
+- **Coverage is computed** per scope cell, contract invariant and quality scenario (`acceptance.py validate`). Scriptable acceptance items are locked specs written during planning, on the real user path.
+- **Run the plan before calling it ready:** `build_session.py toolchain-proof`, and a cold read of every slice (`playbooks/cold_read.md`, `cold_read.py`).
+- **One rule, one place:** state each rule once under a stable id and cite the id elsewhere. Brief implementers, reviewers and evaluators with a context pack (`context_pack.py build`), never the whole artifacts.
+- **Consult the knowledge base before work:** `knowledge.py pack --phase <phase>`; cite what you use; propose what you learn. Any agent proposes, the Knowledge Manager writes, the owner promotes a rule.
+- **QA** (`playbooks/qa.md`): failures are defects with a severity (`defects.py`). An open blocker makes every gate red: stop the build and tell the owner.
+- **Findings, not silence:** a plan gap an implementer may decide alone inside a frozen contract is logged with `findings.py add`. A decision that `governance_rules.json#decision_rights` gives to the owner is raised with `findings.py escalate`. Unsure which row applies: escalate.
+- **A change after release is classified first** (defect, gap, new wish). A new wish or small gap is planned as an Increment (`playbooks/increment.md`), not by reopening every frozen artifact.
+- **Switches:** each of these can be turned off alone (`governance_rules.json#switches`). Background lanes and parallel sprints are off until a project's `build.json` enables them.
+
 ## Hard rules (deterministic tooling enforces these; do not work around it)
 
 - Every artifact state change goes through `python aeom/scripts/check_transition.py`. Never edit `state:` or `ledger.json` by hand.
@@ -52,11 +69,12 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 
 ## Build-loop rules (AIP-aeom-core-006/007/008 — enforced by hooks and scripts)
 
-- Every build session starts with `build_session.py start` and ends with `build_session.py end --note …`. While a session is active, the hooks deny edits to `build.json#locked_paths`, `build.json`, `external_deps.json` and `aeom/`, run fast checks after each code edit, and refuse to end a turn while the gate is red.
+- Every build session starts with `build_session.py start` and ends with `build_session.py end --note …`. While a session is active, the hooks deny edits to `build.json#locked_paths`, `build.json`, `external_deps.json` and `aeom/`, deny `git commit --no-verify`, run fast checks after each code edit, and refuse to end a turn while the gate (`build.json#stop_stage`, default `fast`) is red.
+- The gate runs cheap groups first, stops at the first red group, and reuses a check that was green on the same tree. Do not re-run a gate to "make sure": read the saved evidence. `--only-failed`, `--checks` and narrowed runs are never evidence for a transition.
 - The acceptance suite (`.aeom/acceptance/`) is the definition of done. The build agent never edits it; only the evaluator records verdicts, via `acceptance.py mark` with evidence.
 - Every external endpoint needs a real captured fixture (`check_fixtures.py`); never design against a guessed or reconstructed shape.
 - Read the stack packs in `aeom/knowledge/gotchas/` named by the project's `build.json#stack_packs` before writing code. When a discovery freezes with a general lesson, append it to the matching pack.
 - `implementation_complete` / `verification_passed` on a specification need green `build_gate.py` evidence. Projects planned before AIP-007: run `retrofit_project.py` first.
-- The harness self-test is `python aeom/tests/test_build_loop.py`; run it after any change to `aeom/scripts/` or `aeom/hooks/`.
+- The harness self-tests are `python aeom/tests/test_build_loop.py` and `python aeom/tests/test_aip011.py`; run both after any change to `aeom/scripts/` or `aeom/hooks/`.
 
 Scripts require: `pip install pyyaml jsonschema`.

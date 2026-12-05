@@ -48,6 +48,12 @@ List capabilities as user-observable outcomes. Each row becomes an input to Capa
 |---|---|---|---|---|
 | CAP-001 | | | | |
 
+> **Scope matrix (AIP-aeom-core-011).** Beside this table, `.aeom/scope_matrix.json` answers every role × thing ×
+> lifecycle event (create, view, change, undo, expire, transfer, end, several): in with its CAP id, out or not
+> applicable with a reason (`playbooks/brainstorm.md`). `scope_matrix.py card` renders the one-page scope card
+> from it and from §4–5. **The owner signs that card before this document freezes**
+> (`scope_matrix.py signoff`); `check_transition.py` refuses the freeze otherwise.
+
 ## 5. Explicit Non-Goals
 
 > Forcing function: minimum **3 entries**. A product overview with no non-goals has not made decisions.

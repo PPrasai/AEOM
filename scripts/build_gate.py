@@ -1,23 +1,43 @@
 #!/usr/bin/env python3
 """build_gate — run the project's deterministic checks for a build stage and record evidence.
 
-Implements AIP-aeom-core-006/007. Reads <project>/.aeom/build.json
-(schemas/build_config.schema.json). The same gate is run by the hooks (PostToolUse:
-fast, Stop: build.json#stop_stage), by the build skill before any capability is
+Implements AIP-aeom-core-006/007, with the gate-runner changes of AIP-aeom-core-011. Reads
+<project>/.aeom/build.json (schemas/build_config.schema.json). The same gate is run by the hooks
+(PostToolUse: fast, Stop: build.json#stop_stage), by the build skill before any capability is
 claimed, and by check_transition.py, which requires a green 'done' gate before a
 specification may reach `verified`.
 
 Usage:
     python build_gate.py --project <dir> --stage fast|full|capability|done
-                         [--capability CAP-001] [--no-save] [--json] [--quiet]
+                         [--capability CAP-001] [--no-save] [--json]
+                         [--no-reuse] [--keep-going] [--only-failed] [--source <who>]
+                         [--lane-evidence <lane-*.json>] [--checks name,name]
 
-Stages (cumulative):
-    fast        checks.fast                                   (typecheck, lint)
-    full        fast + full + contract + property              (unit, e2e, fixture replay, PBT)
-    capability  full + every 'must' acceptance item of --capability passing
+Stages (cumulative; cheap groups run first):
+    fast        checks.fast                                              (typecheck, lint)
+    full        fast + contract + property + invariant + full           (fixture replay, PBT, unit, e2e)
+    capability  full + every 'must' acceptance item of --capability passing; no open major defect on it
     done        full + mutation + live + ALL must items passing (live ones live-verified), none stale
                 (a PASS older than a later change to its slice's files must be re-run, P-9)
-                + acceptance suite valid + fixtures real with runtime schemas present
+                + acceptance suite valid + fixtures real with runtime schemas present + no open defect
+
+AIP-aeom-core-011:
+    reuse       a check that was green on the same product tree (or the same `inputs` files) with the same
+                build.json is not run again: its result is reused. Never at --stage done, never for the
+                `mutation` and `live` groups, never for a check with "cache": false. --no-reuse turns it off,
+                and so does build.json#reuse_results: false.
+    order       groups run cheapest first, and the run stops after the first red group (the later groups are
+                listed as skipped). --keep-going, or build.json#fail_fast: false, runs everything.
+    parallel    checks marked "parallel": true run side by side inside their group (build.json#gate_workers).
+    retry       a check with "retry": n is re-run up to n times when it fails; a pass on a re-run is recorded
+                as FLAKY (.aeom/evidence/flaky_log.jsonl). No retries at --stage done.
+    narrowing   at --stage capability a check with "capability_cmd" runs that command with {capability} filled
+                in. Such a report is marked `narrowed` and is not evidence for a state transition.
+    partial     --only-failed re-runs what the last saved run of the stage left red or skipped. The report is
+                marked `partial`, saved as gate-partial-*.json, and is not evidence for a state transition.
+    --checks    run only the named checks (the post-edit hook uses it for build.json#post_edit_checks lists);
+                a partial report like --only-failed.
+    timings     every executed check is appended to .aeom/evidence/check_timings.jsonl, saved or not.
 
 Evidence: .aeom/evidence/gate-<stage>-<UTC>.json (unless --no-save). Exit 0 green, 1 red.
 """
@@ -26,39 +46,187 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aeom_lib as lib
 
+_CHEAP_FIRST = ["fast", "contract", "property", "invariant", "full"]
 STAGE_GROUPS = {
     "fast": ["fast"],
-    "full": ["fast", "full", "contract", "property"],
-    "capability": ["fast", "full", "contract", "property"],
-    "done": ["fast", "full", "contract", "property", "mutation", "live"],
+    "full": _CHEAP_FIRST,
+    "capability": _CHEAP_FIRST,
+    "done": _CHEAP_FIRST + ["mutation", "live"],
 }
+NO_REUSE_GROUPS = {"mutation", "live"}
 TAIL_LINES = 60
+CACHE_FILE = "gate-cache.json"
+CACHE_MAX_ENTRIES = 600
 
 
-def run_check(proj: Path, cfg: dict, group: str, chk: dict) -> dict:
-    cwd = proj / (chk.get("cwd") or cfg.get("project_root") or ".")
-    timeout = chk.get("timeout_s") or (cfg.get("timeouts_s") or {}).get(group) or 900
+# --------------------------------------------------------------------------- result reuse
+
+class Run:
+    """State of one gate run: where checks execute, and what may be reused."""
+
+    def __init__(self, proj: Path, cfg: dict, stage: str, capability: str | None, reuse: bool,
+                 source: str, root: Path | None = None, env: dict | None = None):
+        self.proj, self.cfg, self.stage, self.capability = proj, cfg, stage, capability
+        self.root = (root or proj).resolve()
+        self.env = env
+        self.source = source
+        self.reuse = bool(reuse and stage != "done" and cfg.get("reuse_results", True))
+        self.max_age_s = float(cfg.get("reuse_max_age_h", 24)) * 3600
+        self.cfg_hash = lib.canonical_hash(cfg)
+        self._tree: dict[str, str | None] = {}
+        self.cache = self._load_cache() if self.reuse else {}
+        self.fresh: dict[str, dict] = {}
+
+    def _cache_path(self) -> Path:
+        return self.proj / ".aeom" / "evidence" / CACHE_FILE
+
+    def _load_cache(self) -> dict:
+        try:
+            return lib.load_json(self._cache_path()).get("entries", {})
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def cwd(self, chk: dict) -> Path:
+        return self.root / (chk.get("cwd") or self.cfg.get("project_root") or ".")
+
+    def fingerprint(self, chk: dict) -> str | None:
+        if chk.get("inputs"):
+            return lib.inputs_fingerprint(self.root, chk["inputs"])
+        key = str(self.cwd(chk))
+        if key not in self._tree:
+            self._tree[key] = lib.tree_fingerprint(self.cwd(chk)) if self.cwd(chk).exists() else None
+        return self._tree[key]
+
+    def key(self, group: str, chk: dict, cmd: str) -> str | None:
+        if group in NO_REUSE_GROUPS or not chk.get("cache", True):
+            return None
+        fp = self.fingerprint(chk)
+        if not fp:
+            return None
+        return lib.canonical_hash([group, chk["name"], cmd, chk.get("cwd") or "", fp, self.cfg_hash])
+
+    def lookup(self, key: str | None) -> dict | None:
+        hit = self.cache.get(key) if (self.reuse and key) else None
+        if not hit or not hit.get("pass"):
+            return None
+        return hit if time.time() - float(hit.get("t", 0)) <= self.max_age_s else None
+
+    def remember(self, key: str | None, r: dict) -> None:
+        if key and r["pass"]:
+            self.fresh[key] = {"pass": True, "t": time.time(), "at": lib.utc_now(), "group": r["group"],
+                               "name": r["name"], "duration_s": r["duration_s"]}
+
+    def flush(self) -> None:
+        if not self.fresh or not (self.proj / ".aeom").exists():
+            return
+        entries = {**self._load_cache(), **self.fresh}
+        if len(entries) > CACHE_MAX_ENTRIES:
+            keep = sorted(entries.items(), key=lambda kv: kv[1].get("t", 0))[-CACHE_MAX_ENTRIES:]
+            entries = dict(keep)
+        try:
+            lib.evidence_dir(self.proj)
+            lib.write_json_atomic(self._cache_path(), {"version": 1, "entries": entries})
+        except OSError:
+            pass
+
+
+# --------------------------------------------------------------------------- running checks
+
+def _once(cmd: str, cwd: Path, timeout: int, env: dict | None) -> tuple[int, str, float]:
     t0 = time.time()
     try:
-        p = subprocess.run(chk["cmd"], shell=True, cwd=str(cwd), capture_output=True, text=True,
-                           timeout=timeout, encoding="utf-8", errors="replace")
+        p = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
+                           encoding="utf-8", errors="replace", env={**os.environ, **env} if env else None)
         code, out = p.returncode, (p.stdout or "") + (p.stderr or "")
     except subprocess.TimeoutExpired as e:
         code = 124
         out = ((e.stdout or "") if isinstance(e.stdout, str) else "") + f"\nTIMEOUT after {timeout}s"
     except Exception as e:  # noqa: BLE001
         code, out = 127, f"could not run: {e}"
-    tail = "\n".join(out.strip().splitlines()[-TAIL_LINES:])
-    return {"group": group, "name": chk["name"], "cmd": chk["cmd"], "cwd": str(cwd),
-            "exit": code, "pass": code == 0, "duration_s": round(time.time() - t0, 1), "tail": tail}
+    return code, out, round(time.time() - t0, 1)
+
+
+def run_check(run: Run, group: str, chk: dict) -> dict:
+    cfg, cwd = run.cfg, run.cwd(chk)
+    cmd, narrowed = chk["cmd"], False
+    if run.stage == "capability" and run.capability and chk.get("capability_cmd"):
+        cmd, narrowed = chk["capability_cmd"].replace("{capability}", run.capability), True
+    base = {"group": group, "name": chk["name"], "cmd": cmd, "cwd": str(cwd)}
+    if narrowed:
+        base["narrowed"] = True
+
+    key = run.key(group, chk, cmd) if run.reuse else None
+    hit = run.lookup(key)
+    if hit:
+        return {**base, "exit": 0, "pass": True, "duration_s": 0.0, "reused": True,
+                "reused_from": hit.get("at"), "saved_s": hit.get("duration_s", 0.0), "tail": ""}
+
+    timeout = chk.get("timeout_s") or (cfg.get("timeouts_s") or {}).get(group) or 900
+    retries = 0 if run.stage == "done" else int(chk.get("retry", 0))
+    code, out, dur = _once(cmd, cwd, timeout, run.env)
+    attempts, total = 1, dur
+    first_tail = ""
+    while code != 0 and attempts <= retries:
+        first_tail = first_tail or "\n".join(out.strip().splitlines()[-20:])
+        code, out, dur = _once(cmd, cwd, timeout, run.env)
+        attempts += 1
+        total = round(total + dur, 1)
+    r = {**base, "exit": code, "pass": code == 0, "duration_s": total,
+         "tail": "\n".join(out.strip().splitlines()[-TAIL_LINES:])}
+    if attempts > 1:
+        r["attempts"] = attempts
+        if r["pass"]:
+            r["flaky"], r["first_failure_tail"] = True, first_tail
+    run.remember(key, r)
+    return r
+
+
+def run_group(run: Run, group: str, checks: list[dict]) -> list[dict]:
+    """Checks marked parallel run side by side first; the rest follow in order. At --stage fast the first
+    failure ends the group (fast feedback: one failure is enough)."""
+    out: dict[str, dict] = {}
+    par = [c for c in checks if c.get("parallel")]
+    seq = [c for c in checks if not c.get("parallel")]
+    if len(par) > 1:
+        workers = max(1, min(int(run.cfg.get("gate_workers", 4)), len(par)))
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for c, r in zip(par, ex.map(lambda c: run_check(run, group, c), par)):
+                out[c["name"]] = r
+    else:
+        seq = par + seq
+    stop = run.stage == "fast" and any(not r["pass"] for r in out.values())
+    for c in seq:
+        if stop:
+            break
+        out[c["name"]] = run_check(run, group, c)
+        stop = run.stage == "fast" and not out[c["name"]]["pass"]
+    return [out[c["name"]] for c in checks if c["name"] in out]
+
+
+def last_red(proj: Path, stage: str) -> set[tuple[str, str]] | None:
+    """(group, name) of every check the latest complete saved run of `stage` left red or skipped."""
+    files = sorted((proj / ".aeom" / "evidence").glob(f"gate-{stage}-*.json"))
+    for f in reversed(files):
+        try:
+            rep = lib.load_json(f)
+        except ValueError:
+            continue
+        if rep.get("partial"):
+            continue
+        red = {(c["group"], c["name"]) for c in rep.get("checks", []) if not c.get("pass")}
+        red |= {(c["group"], c["name"]) for c in rep.get("skipped", [])}
+        return red
+    return None
 
 
 def fresh_items(proj: Path, cfg: dict, results: list[dict], suite: dict) -> set[str]:
@@ -77,10 +245,35 @@ def fresh_items(proj: Path, cfg: dict, results: list[dict], suite: dict) -> set[
     return out
 
 
-def run_gate(proj: Path, stage: str, capability: str | None = None, save: bool = True) -> dict:
+def _lane_checks(proj: Path, path: str, rep: dict) -> list[dict] | None:
+    """Checks of a green background lane (lane.py) that may stand in for running them here."""
+    p = Path(path)
+    if not p.is_absolute():
+        p = proj / path
+    try:
+        lane = lib.load_json(p)
+    except Exception:  # noqa: BLE001
+        rep["problems"].append(f"lane evidence not readable: {p}")
+        return None
+    sha = lane.get("lane_sha")
+    if not (p.name.startswith("lane-") and lane.get("result") == "green" and lane.get("stage") == "full"
+            and sha and not lane.get("partial") and not lane.get("narrowed")):
+        rep["problems"].append(f"{p.name} is not a green, complete, full-stage lane report")
+        return None
+    if lib.git(proj, "merge-base", "--is-ancestor", sha, "HEAD") is None:
+        rep["problems"].append(f"lane commit {sha[:12]} is not in this branch's history")
+        return None
+    rep["lane"] = {"evidence": p.name, "sha": sha}
+    return [{**c, "from_lane": sha[:12]} for c in lane.get("checks", [])]
+
+
+def run_gate(proj: Path, stage: str, capability: str | None = None, save: bool = True, *,
+             reuse: bool = True, keep_going: bool = False, only_failed: bool = False, source: str = "cli",
+             root: Path | None = None, env: dict | None = None, lane_evidence: str | None = None,
+             lane_sha: str | None = None, names: list[str] | None = None) -> dict:
     proj = proj.resolve()
-    rep = {"project": proj.name, "stage": stage, "capability": capability,
-           "started": lib.utc_now(), "checks": [], "problems": [], "warnings": []}
+    rep = {"project": proj.name, "stage": stage, "capability": capability, "source": source,
+           "started": lib.utc_now(), "checks": [], "skipped": [], "problems": [], "warnings": []}
     cfg = lib.load_build_config(proj)
     if cfg is None:
         rep["problems"].append("no .aeom/build.json — the build has no machine-readable binding "
@@ -90,6 +283,8 @@ def run_gate(proj: Path, stage: str, capability: str | None = None, save: bool =
             rep["problems"].append(f"build.json schema: {e}")
     if rep["problems"]:
         return _finish(proj, rep, save)
+    if lane_sha:
+        rep["lane_sha"] = lane_sha
 
     services = []
     dep = proj / ".aeom" / "external_deps.json"
@@ -99,22 +294,78 @@ def run_gate(proj: Path, stage: str, capability: str | None = None, save: bool =
         except Exception:  # noqa: BLE001
             pass
 
-    for group in STAGE_GROUPS[stage]:
-        checks = cfg["checks"].get(group) or []
-        if not checks:
-            if group in {"fast", "full"}:
-                rep["problems"].append(f"checks.{group} is empty — a gate with nothing to run is theatre")
-            elif group == "live" and services:
-                rep["problems"].append(f"external services {services} but checks.live is empty — "
-                                       f"nothing proves the build against reality (AIP-008)")
-            elif group == "mutation":
-                rep["warnings"].append("checks.mutation not configured — test strength is unmeasured")
-            continue
-        for chk in checks:
-            r = run_check(proj, cfg, group, chk)
-            rep["checks"].append(r)
-            if stage == "fast" and not r["pass"]:
-                break  # fast feedback: first failure is enough
+    only: set[tuple[str, str]] | None = None
+    if only_failed:
+        only = last_red(proj, stage)
+        if not only:
+            rep["problems"].append(f"--only-failed: no saved {stage} run with red or skipped checks to re-run")
+            return _finish(proj, rep, save)
+        rep["partial"] = True
+
+    if names:
+        rep["partial"] = True
+    run = Run(proj, cfg, stage, capability, reuse, source, root, env)
+    fail_fast = bool(cfg.get("fail_fast", True)) and not keep_going and only is None and not names
+    groups = STAGE_GROUPS[stage]
+    lane_checks = _lane_checks(proj, lane_evidence, rep) if lane_evidence else None
+    if lane_evidence and lane_checks is None:
+        return _finish(proj, rep, save)
+
+    if lane_checks is not None:
+        rep["checks"] = lane_checks
+    else:
+        for n, group in enumerate(groups):
+            checks = cfg["checks"].get(group) or []
+            if not checks:
+                if group in {"fast", "full"}:
+                    rep["problems"].append(f"checks.{group} is empty — a gate with nothing to run is theatre")
+                elif group == "live" and services:
+                    rep["problems"].append(f"external services {services} but checks.live is empty — "
+                                           f"nothing proves the build against reality (AIP-008)")
+                elif group == "mutation":
+                    rep["warnings"].append("checks.mutation not configured — test strength is unmeasured")
+                elif group == "invariant" and "multi-tenant" in (lib.project_config(proj).get("traits") or []) \
+                        and lib.rules_level(proj) >= lib.RULES_011:
+                    rep["problems"].append("a multi-tenant project needs a permanent invariant check that one "
+                                           "tenant can never see another tenant's data (checks.invariant is empty)")
+                continue
+            if only is not None:
+                checks = [c for c in checks if (group, c["name"]) in only]
+                if not checks:
+                    continue
+            if names:
+                checks = [c for c in checks if c["name"] in names]
+                if not checks:
+                    continue
+            results = run_group(run, group, checks)
+            rep["checks"] += results
+            ran = {r["name"] for r in results}
+            rep["skipped"] += [{"group": group, "name": c["name"]} for c in checks if c["name"] not in ran]
+            if fail_fast and any(not r["pass"] for r in results):
+                for later in groups[n + 1:]:
+                    rep["skipped"] += [{"group": later, "name": c["name"]}
+                                       for c in (cfg["checks"].get(later) or [])]
+                break
+    run.flush()
+    _log_runs(proj, rep)
+    if any(c.get("narrowed") for c in rep["checks"]):
+        rep["narrowed"] = True
+    flaky = [c["name"] for c in rep["checks"] if c.get("flaky")]
+    if flaky:
+        rep["warnings"].append(f"FLAKY: {flaky} passed only on a re-run — fix before the slice closes "
+                               f"(no retries at --stage done)")
+
+    import defects  # noqa: E402  (same scripts dir)
+    opened = defects.open_defects(proj)
+    blockers = [d["id"] for d in opened if d["severity"] == "blocker"]
+    if blockers:
+        rep["problems"].append(f"open BLOCKER defect(s) {blockers} — the build stops until each is resolved "
+                               f"with the owner's acknowledgement (defects.py resolve)")
+    majors = [d["id"] for d in opened if d["severity"] == "major"
+              and (stage == "done" or (stage == "capability" and d.get("capability") == capability))]
+    if majors:
+        rep["problems"].append(f"open MAJOR defect(s) {majors} — fix before "
+                               f"{'the release' if stage == 'done' else 'the capability closes'}")
 
     if stage in {"capability", "done"}:
         import acceptance  # noqa: E402  (same scripts dir)
@@ -160,24 +411,62 @@ def run_gate(proj: Path, stage: str, capability: str | None = None, save: bool =
     return _finish(proj, rep, save)
 
 
+def _log_runs(proj: Path, rep: dict) -> None:
+    """Every executed or reused check, saved run or not: the data behind 'where does build time go'."""
+    if not (proj / ".aeom").exists():
+        return
+    try:
+        ev = lib.evidence_dir(proj)
+        for c in rep["checks"]:
+            if c.get("from_lane"):
+                continue
+            rec = {"ts": rep["started"], "source": rep.get("source"), "stage": rep["stage"], "group": c["group"],
+                   "name": c["name"], "pass": c["pass"], "duration_s": c["duration_s"]}
+            for k in ("reused", "saved_s", "attempts", "flaky", "narrowed"):
+                if c.get(k):
+                    rec[k] = c[k]
+            lib.append_jsonl(ev / "check_timings.jsonl", rec)
+            if c.get("flaky"):
+                lib.append_jsonl(ev / "flaky_log.jsonl", {"ts": rep["started"], "stage": rep["stage"],
+                                                          "group": c["group"], "name": c["name"],
+                                                          "attempts": c.get("attempts"),
+                                                          "first_failure_tail": c.get("first_failure_tail", "")})
+    except OSError:
+        pass
+
+
 def _finish(proj: Path, rep: dict, save: bool) -> dict:
     failed = [c["name"] for c in rep["checks"] if not c["pass"]]
     rep["failed_checks"] = failed
     rep["result"] = "green" if not failed and not rep["problems"] else "red"
+    rep["duration_s"] = round(sum(c.get("duration_s", 0) for c in rep["checks"]), 1)
+    rep["saved_s"] = round(sum(c.get("saved_s", 0) for c in rep["checks"]), 1)
     rep["finished"] = lib.utc_now()
     if save and (proj / ".aeom").exists():
-        path = lib.evidence_dir(proj) / f"gate-{rep['stage']}-{lib.stamp()}.json"
+        kind = f"partial-{rep['stage']}" if rep.get("partial") else rep["stage"]
+        path = lib.evidence_dir(proj) / f"gate-{kind}-{lib.stamp()}.json"
         path.write_text(json.dumps(rep, indent=2, ensure_ascii=False), encoding="utf-8")
         rep["evidence_path"] = str(path.relative_to(proj)).replace("\\", "/")
     return rep
 
 
 def render(rep: dict) -> str:
+    notes = "".join(f" [{k.upper()}]" for k in ("partial", "narrowed") if rep.get(k))
     lines = [f"build_gate {rep['stage']}{' ' + rep['capability'] if rep.get('capability') else ''}"
-             f" — {rep['project']}: {rep['result'].upper()}"]
+             f" — {rep['project']}: {rep['result'].upper()}{notes}"]
     for c in rep["checks"]:
-        lines.append(f"  {'PASS' if c['pass'] else 'FAIL'}  {c['group']}/{c['name']}  "
-                     f"(exit {c['exit']}, {c['duration_s']}s)")
+        if c.get("reused"):
+            lines.append(f"  REUSE {c['group']}/{c['name']}  (green on this tree at {c.get('reused_from')}, "
+                         f"saved {c.get('saved_s', 0)}s)")
+            continue
+        tag = "PASS" if c["pass"] else "FAIL"
+        extra = f", FLAKY after {c['attempts']} attempts" if c.get("flaky") else ""
+        lane = f", lane {c['from_lane']}" if c.get("from_lane") else ""
+        lines.append(f"  {tag}  {c['group']}/{c['name']}  (exit {c['exit']}, {c['duration_s']}s{extra}{lane})")
+    if rep.get("skipped"):
+        lines.append("  SKIPPED after the first red group: "
+                     + ", ".join(f"{c['group']}/{c['name']}" for c in rep["skipped"])
+                     + "  (--keep-going runs everything)")
     for p in rep["problems"]:
         lines.append(f"  PROBLEM  {p}")
     for w in rep["warnings"]:
@@ -185,6 +474,8 @@ def render(rep: dict) -> str:
     for c in rep["checks"]:
         if not c["pass"]:
             lines.append(f"\n--- {c['group']}/{c['name']} output (tail) ---\n{c['tail']}")
+    if rep.get("partial"):
+        lines.append("\nPARTIAL run: confirm with a complete run before claiming anything.")
     if rep.get("evidence_path"):
         lines.append(f"\nevidence: {rep['evidence_path']}")
     return "\n".join(lines)
@@ -196,6 +487,13 @@ def main() -> int:
     ap.add_argument("--stage", required=True, choices=list(STAGE_GROUPS))
     ap.add_argument("--capability")
     ap.add_argument("--no-save", action="store_true")
+    ap.add_argument("--no-reuse", action="store_true", help="run every check even if it was green on this tree")
+    ap.add_argument("--keep-going", action="store_true", help="do not stop after the first red group")
+    ap.add_argument("--only-failed", action="store_true",
+                    help="re-run what the last saved run of this stage left red or skipped (a partial report)")
+    ap.add_argument("--source", default="cli", help="who ran the gate (cli, post-edit, stop, session-end, lane)")
+    ap.add_argument("--lane-evidence", help="with --stage capability: a green lane report standing in for the checks")
+    ap.add_argument("--checks", help="comma list: run only these checks (a partial report)")
     ap.add_argument("--json", dest="as_json", action="store_true")
     a = ap.parse_args()
     proj = Path(a.project).resolve()
@@ -203,7 +501,12 @@ def main() -> int:
         lib.die(f"{proj} is not an AEOM project")
     if a.stage == "capability" and not a.capability:
         lib.die("--stage capability needs --capability CAP-xx")
-    rep = run_gate(proj, a.stage, a.capability, save=not a.no_save)
+    if a.lane_evidence and a.stage != "capability":
+        lib.die("--lane-evidence is only for --stage capability")
+    rep = run_gate(proj, a.stage, a.capability, save=not a.no_save, reuse=not a.no_reuse,
+                   keep_going=a.keep_going, only_failed=a.only_failed, source=a.source,
+                   lane_evidence=a.lane_evidence,
+                   names=[x.strip() for x in a.checks.split(",") if x.strip()] if a.checks else None)
     print(json.dumps(rep, indent=2) if a.as_json else render(rep))
     return 0 if rep["result"] == "green" else 1
 

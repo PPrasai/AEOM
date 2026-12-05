@@ -8,6 +8,7 @@ is written.
 | Baseline | Applies when | Source of truth |
 |---|---|---|
 | `ui-quality` | `.aeom/project.json#ui` is an object (the project has a user interface) | `ui-quality.json`; `ui-quality.md` is the readable form |
+| `backend-quality` (AIP-aeom-core-011) | `.aeom/project.json#backend` is an object (the project has server-side code) | `backend-quality.json`; `backend-quality.md` is the readable form. Every line starts as `proposed` and is not enforced until the owner approves it |
 
 ## How a project uses it
 

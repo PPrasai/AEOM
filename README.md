@@ -35,11 +35,11 @@ Projects planned before the build loop existed are brought up to date with `pyth
 | `templates/` | Master molds. On project initialization, the Harness copies the relevant templates into `<project>/.aeom/` to be filled out. Never fill out templates in place here. |
 | `schemas/` | Machine-enforceable JSON Schemas: artifact lifecycle state machine, artifact front-matter contract, and per-project state ledger. |
 | `harness/` | Harness configuration: workflow routing, governance rules (reviewers, risk tiers, approval authority, model tiering), project-scale profiles, and health metrics definitions. |
-| `playbooks/` | Operating procedures for each engineering capability (Brainstorm, Produce, Review, Validate, Discover, Spike). |
+| `playbooks/` | Operating procedures for each engineering capability (Brainstorm, Produce, Review, Validate, Discover, Spike, Implement, Evaluate) and, since AIP-aeom-core-011, for QA, the Knowledge Manager, the cold read and increments. |
 | `scripts/` | Deterministic Harness tooling: `init_project`, `lint_frontmatter`, `check_transition`, `report_metrics`, `build_knowledge_index`. See `scripts/README.md`. |
-| `knowledge/` | Generated institutional-knowledge index across all projects (`build_knowledge_index.py`), plus `knowledge/gotchas/` — stack lessons from past discoveries that the implementer and reviewers must read. |
+| `knowledge/` | Generated institutional-knowledge index across all projects (`build_knowledge_index.py`), plus `knowledge/gotchas/` — stack lessons from past discoveries that the implementer and reviewers must read. AIP-aeom-core-011 adds curated entries (`entries.json`, `ENTRIES.md`, tool `scripts/knowledge.py`), the backend baseline, `standards/` and `starters/`. |
 | `hooks/` | Claude Code hooks enforcing the hard rules deterministically (AIP-aeom-core-006). Installed live by `scripts/install_workspace.py`. |
-| `tests/` | Harness self-tests (`python aeom/tests/test_build_loop.py`). |
+| `tests/` | Harness self-tests (`python aeom/tests/test_build_loop.py`, `python aeom/tests/test_aip011.py`). |
 | `CLAUDE.md` | Harness bootstrap read automatically by agent sessions. Imported (not copied) by the workspace-root `CLAUDE.md` via `install_workspace.py`. |
 
 ## How a project starts
@@ -57,6 +57,7 @@ Projects planned before the build loop existed are brought up to date with `pyth
 4. **Progressive Freezing** — changes to `frozen`+ artifacts occur only via the `change_requested` transition with governance approval. There is no informal path.
 5. **Done is defined before code** — every project has a frozen acceptance suite; only an independent evaluator, operating the running product, records that an item passes (AIP-aeom-core-007).
 6. **Implementation is user-initiated** — when knowledge is frozen and gates are green, the Harness reports "implementation-ready" and stops. A human starts implementation explicitly (typically on a cost-efficient model; see `harness/governance_rules.json#model_tiering`).
+7. **The owner signs the scope** — user-facing scope is the owner's decision: the Product Overview freezes only after the owner signs the scope card, and a change after release is classified (defect, gap, new wish) before it is planned (AIP-aeom-core-011).
 
 ## Evolving this workspace
 

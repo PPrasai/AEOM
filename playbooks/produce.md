@@ -14,8 +14,18 @@
 4. Self-check against the artifact's freeze-gate criteria before submitting (`draft → review` guards in the state machine).
 5. Submit for review. Never self-approve; never edit state.
 
+## One rule, one place (AIP-aeom-core-011)
+State each rule once, in the artifact that owns it, under a stable id (CAP-, QA-, I-, AC-, SM-). Everywhere else, cite the id; do not restate the rule. A restated rule drifts, and the two versions become a contradiction the implementer finds mid-build. Ids are also what `context_pack.py` uses to cut a pack out of large artifacts: prose that names no id reaches no pack.
+
 ## Build-loop artifacts (AIP-aeom-core-007/008)
 In the contracts phase, Produce also creates: the **acceptance suite** (`templates/ACCEPTANCE_SUITE.md` + `acceptance.json`, via `acceptance.py init`), the **build binding** (`.aeom/build.json`), and the **external reality manifest** (`.aeom/external_deps.json` with real captured fixtures). Acceptance items describe what a user observes, never implementation; they include unhappy paths (error, empty, rate-limited, partial) and interaction side-effects. Seal the suite before review.
+
+**AIP-aeom-core-011 additions, contracts phase:**
+- **Coverage is per scope cell, contract invariant and quality scenario.** Each acceptance item names what it proves (`scope_cells`, `invariants`, `qa`); a build.json check may name `invariants` and `qa` too. `acceptance.py validate` computes what is uncovered.
+- **Scripted items are locked specs, written now.** Every item a script can check is `verify_by: e2e_test` with its spec file under `build.json#locked_paths`, driving the real user path (no sign-in shortcut). An `evaluator_browser` item states its `judgement`: why it cannot be scripted.
+- **Sprint contracts are written now,** one file per sprint in `.aeom/sprints/`: the acceptance item ids (about six at most), the files expected to change, the tests written first. The build reads them; it does not write them.
+- **The toolchain scaffold and its proof.** Create the scaffold the build starts from (manifest, configuration, gate scripts, empty layers; `starter.py apply` if a starter exists) and run `build_session.py toolchain-proof`. Every command in build.json must run green on it. This is build binding, not product code.
+- **Cold read** every slice (`playbooks/cold_read.md`) before the specification freezes.
 
 ## During revise cycles
 - Address every open Issue by ID; each edit cites the Issue it resolves.

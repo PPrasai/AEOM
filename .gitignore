@@ -11,3 +11,6 @@ knowledge/INDEX.md
 knowledge/index.json
 # Generated metrics snapshots (report_metrics.py --save)
 .aeom/metrics/
+# AIP-011: local to a workspace (who retrieved or cited what; one project's code) — never publish
+knowledge/usage.jsonl
+knowledge/starters/*/tree/

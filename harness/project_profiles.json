@@ -25,7 +25,8 @@
         "routing": {
           "qa_loop": { "batch_size_max": 3, "max_iterations": 2 },
           "combined_artifacts": "PRODUCT_OVERVIEW and FEASIBILITY_MATRIX may be completed in one produce pass; ARCHITECTURE_SPEC may be abbreviated (§1–3, §5, §10 mandatory; others N/A-able without review challenge).",
-          "discovery_pass_A2": "optional"
+          "discovery_pass_A2": "optional",
+          "aip_011": "The scope matrix, the owner's sign-off, acceptance coverage and the toolchain proof apply unchanged (they are cheap and they are where small projects go wrong). One cold read of the whole plan (slice 'all') is enough; the contradiction review may be folded into the quality review. Lanes and parallel sprints stay off."
         },
         "reviews": {
           "required_reviewers": ["architecture", "quality"],
@@ -57,7 +58,8 @@
         "discovery": "Scheduled gap-analysis pass after EVERY produce step, not only routing step A2.",
         "feasibility": "Every axis decided without [E1] evidence requires either a spike or a written owner risk-acceptance in the ledger.",
         "metrics": "harness/metrics.json computed at every freeze, not only milestones.",
-        "trade_offs": "All TORs reviewed by the human owner even at medium tier."
+        "trade_offs": "All TORs reviewed by the human owner even at medium tier.",
+        "aip_011": "A cold read after every revision of the specification, not only before its freeze; the contradiction review covers every capability and every contract pair; every backend baseline line the owner has approved is required."
       }
     }
   },

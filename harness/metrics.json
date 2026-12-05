@@ -1,6 +1,6 @@
 {
   "$id": "aeom/harness/metrics.json",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "AEOM claims to be a compounding asset. These metrics test that claim. If they do not improve across projects, the methodology is overhead and needs an AEOM Improvement Proposal, not more discipline. Computed deterministically by scripts/report_metrics.py from ledgers and artifact text.",
   "metrics": {
     "post_freeze_discovery_rate": {
@@ -58,7 +58,7 @@
     },
     "escaped_defects": {
       "question": "How many defects got past the whole build loop to the owner or production?",
-      "formula": "count(discoveries with found_by in {owner, production})",
+      "formula": "count(discoveries with found_by in {owner, production}, excluding found_in = planning and change_class = new_wish) — a scope gap the owner finds while planning, or a new wish, did not escape the build loop (AIP-aeom-core-011)",
       "source": "artifact front-matter",
       "healthy_direction": "decreasing toward zero — THE first-shot metric",
       "interpretation": "Each escaped defect should also produce a new acceptance item class or gotcha line; if it does not, the loop did not learn.",
@@ -78,6 +78,84 @@
       "healthy_direction": "the dominant class shrinks project over project",
       "interpretation": "The dominant class names the mechanism to strengthen next (gov-graph: external_api_reality -> AIP-008).",
       "adopted_by": "AIP-aeom-core-007"
+    },
+    "plan_corrections_per_item": {
+      "question": "How often does the plan have to be corrected while it is built?",
+      "formula": "(discoveries + implementer findings + change requests) / acceptance items with a recorded verdict",
+      "source": "artifact front-matter, .aeom/findings.jsonl, ledger, acceptance.json",
+      "healthy_direction": "decreasing — THE planning-accuracy metric",
+      "interpretation": "Read by root-cause class (findings.py stats): the dominant class names what the next plan must settle earlier.",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "scope_changes_after_freeze": {
+      "question": "How stable is the frozen scope?",
+      "formula": "count(raise_change_request on the Product Overview or the acceptance suite)",
+      "source": "ledger",
+      "healthy_direction": "decreasing; read with change_classes (a new wish is not a planning miss)",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "build_hours_per_item": {
+      "question": "How fast is delivery?",
+      "formula": "sum(build session hours) / must items passing",
+      "source": ".aeom/evidence/sessions.jsonl, acceptance.json",
+      "healthy_direction": "decreasing — THE delivery-speed metric",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "gate_minutes": {
+      "question": "How much build time goes to running checks?",
+      "formula": "sum(duration of executed checks) / 60, with reuse_saved_minutes beside it",
+      "source": ".aeom/evidence/check_timings.jsonl",
+      "healthy_direction": "decreasing as a share of build time",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "red_gate_share": {
+      "question": "How much check time is spent on runs that fail?",
+      "formula": "duration of failed checks / duration of executed checks",
+      "source": ".aeom/evidence/check_timings.jsonl",
+      "healthy_direction": "decreasing",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "flaky_runs": {
+      "question": "How often does a check pass only on a re-run?",
+      "formula": "count(check runs marked flaky)",
+      "source": ".aeom/evidence/check_timings.jsonl",
+      "healthy_direction": "zero by slice close",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "defects_and_gaps_per_100_items_after_release": {
+      "question": "How good is what was released?",
+      "formula": "100 * (discoveries with found_in = release and change_class in {defect, gap} + defects found in production) / must items",
+      "source": "artifact front-matter, .aeom/defects.jsonl",
+      "healthy_direction": "decreasing — THE released-quality metric; new wishes are counted apart in change_classes",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "owner_found_in_planning": {
+      "question": "How much scope does the owner still have to add after reading the plan?",
+      "formula": "count(discoveries with found_by = owner and found_in = planning)",
+      "source": "artifact front-matter",
+      "healthy_direction": "decreasing as the scope matrix does its job",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "escalations": {
+      "question": "How much of the owner's time do routine decisions take?",
+      "formula": "count per slice, and the share answered approved_unchanged",
+      "source": ".aeom/escalations.jsonl",
+      "healthy_direction": "fewer; a row always approved unchanged can move to the agents",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "repeat_mistakes": {
+      "question": "Does the knowledge base prevent repeats?",
+      "formula": "count(discoveries and findings with matches_entry set)",
+      "source": "artifact front-matter, .aeom/findings.jsonl",
+      "healthy_direction": "zero",
+      "adopted_by": "AIP-aeom-core-011"
+    },
+    "knowledge_cited_share": {
+      "question": "Is the knowledge base used?",
+      "formula": "live entries cited at least once / live entries (knowledge.py report)",
+      "source": "knowledge/usage.jsonl",
+      "healthy_direction": "increasing; an entry never cited for two re-check cycles is proposed for expiry",
+      "adopted_by": "AIP-aeom-core-011"
     }
   },
   "cadence": {
@@ -89,5 +167,21 @@
   "harness_ablation": {
     "adopted_by": "AIP-aeom-core-007",
     "rule": "Every harness component encodes an assumption about what the model cannot do alone, and those assumptions go stale as models improve [E2: Anthropic, 2026]. At most once per model generation, run one project with ONE component removed (never several at once) and compare escaped_defects and evaluator_first_pass_rate. A component whose removal changes nothing is a candidate for an AIP that removes it; one whose removal hurts stays."
-  }
+  },
+  "headline": {
+    "adopted_by": "AIP-aeom-core-011",
+    "rule": "Three metrics steer; the rest explain a movement in them.",
+    "planning_accuracy": "plan_corrections_per_item",
+    "delivery_speed": "build_hours_per_item",
+    "released_quality": "defects_and_gaps_per_100_items_after_release"
+  },
+  "not_yet_measured": {
+    "adopted_by": "AIP-aeom-core-011",
+    "items": [
+      "tokens per accepted item: nothing records tokens yet",
+      "releases that need a hotfix and lead time for one small change: need a release log",
+      "share of the Product Overview's success metrics met after release: needs production telemetry"
+    ]
+  },
+  "baseline_for_aip_011": "GymKhata slices 0 and 1, built before AIP-011, are the 'before': about 24 build hours, 4.4 hours of gate time, 170 implementer findings, 22 of 41 items passing the first evaluation. Slice 2 onward is the 'after'."
 }

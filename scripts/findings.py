@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""findings — the implementer's plan-correction log, counted and applied forward (AIP-aeom-core-011).
+
+    python findings.py add      --project <dir> --slice <n> --where "<artifact §/id>" --finding "<what the plan
+                                lacks or gets wrong>" --decision "<what was done>" --root-cause <class> --actor <who>
+                                [--sprint <id>] [--irreversible] [--matches-entry KE-0001]
+    python findings.py list     --project <dir> [--slice <n>] [--json]
+    python findings.py stats    --project <dir> [--json]
+    python findings.py forward  --project <dir> --slice <n>        # what to fix in the slices not built yet
+    python findings.py escalate --project <dir> --decision-type <row> --question "<what is asked>" --actor <who>
+    python findings.py answer   --project <dir> --id ESC-001 --outcome approved_unchanged|changed|rejected
+                                --owner "<name>" --said "<their words>"
+
+A finding is a small plan correction the implementer may decide alone, inside a frozen contract: a named but
+unbound knob, an ambiguous sentence, two artifacts that disagree on a detail. It is logged, never silent. Missing
+or wrong knowledge that changes scope, a contract or a user flow is a Discovery, not a finding.
+
+Why it is counted: one build logged 170 findings in its first 42% and no metric saw them. Each finding names a
+root-cause class, so `report_metrics.py` can compute plan corrections per acceptance item, and `forward` lists
+the classes found in a finished slice so the same errors are fixed in the unbuilt slices before they are built.
+
+Escalations (governance_rules.json#decision_rights): a decision that belongs to the owner is raised with
+`escalate` and closed with `answer`. The share answered `approved_unchanged` shows which rows could move to
+the agents.
+Logs: .aeom/findings.jsonl and .aeom/escalations.jsonl, append-only, written only by this script.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import aeom_lib as lib
+
+ROOT_CAUSES = ["plan_ambiguity", "plan_contradiction", "spec_error", "scope_gap", "design_gap", "toolchain",
+               "external_api_reality", "environment", "other"]
+OUTCOMES = ["approved_unchanged", "changed", "rejected"]
+LEGACY_RE = re.compile(r"^#{2,4}\s*IF-(\d+)\b", re.M)
+
+
+def legacy_ids(proj: Path) -> list[int]:
+    """Findings kept as `### IF-nnn` headings in a markdown log (projects that predate this script)."""
+    p = proj / ".aeom" / "IMPLEMENTATION_FINDINGS.md"
+    try:
+        return [int(x) for x in LEGACY_RE.findall(p.read_text(encoding="utf-8"))]
+    except OSError:
+        return []
+
+
+def findings(proj: Path) -> list[dict]:
+    return [e for e in lib.read_jsonl(proj / ".aeom" / "findings.jsonl") if e.get("event") == "add"]
+
+
+def count(proj: Path) -> dict:
+    rows = findings(proj)
+    by: dict[str, int] = {}
+    for r in rows:
+        by[r.get("root_cause") or "unclassified"] = by.get(r.get("root_cause") or "unclassified", 0) + 1
+    legacy = len(set(legacy_ids(proj)))
+    if legacy:
+        by["unclassified"] = by.get("unclassified", 0) + legacy
+    return {"total": len(rows) + legacy, "by_root_cause": dict(sorted(by.items())),
+            "repeats": sum(1 for r in rows if r.get("matches_entry"))}
+
+
+def escalations(proj: Path) -> list[dict]:
+    out: dict[str, dict] = {}
+    for e in lib.read_jsonl(proj / ".aeom" / "escalations.jsonl"):
+        if e.get("event") == "raise":
+            out[e["id"]] = {**e, "open": True}
+        elif e.get("event") == "answer" and e.get("id") in out:
+            out[e["id"]].update(open=False, outcome=e.get("outcome"), answered=e.get("ts"), by=e.get("owner"))
+    return list(out.values())
+
+
+def decision_types() -> list[str]:
+    try:
+        rows = lib.load_json(lib.aeom_root() / "harness" / "governance_rules.json")["decision_rights"]["rows"]
+        return [r["id"] for r in rows if r["decides"] != "agents"]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("command", choices=["add", "list", "stats", "forward", "escalate", "answer"])
+    ap.add_argument("--project", required=True)
+    ap.add_argument("--slice", dest="slice_name")
+    ap.add_argument("--sprint")
+    ap.add_argument("--where")
+    ap.add_argument("--finding")
+    ap.add_argument("--decision")
+    ap.add_argument("--root-cause", choices=ROOT_CAUSES)
+    ap.add_argument("--actor")
+    ap.add_argument("--irreversible", action="store_true")
+    ap.add_argument("--matches-entry")
+    ap.add_argument("--decision-type")
+    ap.add_argument("--question")
+    ap.add_argument("--id")
+    ap.add_argument("--outcome", choices=OUTCOMES)
+    ap.add_argument("--owner")
+    ap.add_argument("--said")
+    ap.add_argument("--json", dest="as_json", action="store_true")
+    a = ap.parse_args()
+    proj = Path(a.project).resolve()
+    if not (proj / ".aeom" / "project.json").exists():
+        lib.die(f"{proj} is not an AEOM project")
+    c = a.command
+
+    if c == "add":
+        if not (a.slice_name and a.where and a.finding and a.decision and a.root_cause and a.actor):
+            lib.die("add needs --slice, --where, --finding, --decision, --root-cause and --actor")
+        if a.irreversible:
+            lib.die("an irreversible decision is not a finding: stop and escalate (findings.py escalate) or log a "
+                    "Discovery — governance_rules.json#decision_rights")
+        n = max([int(r["id"].split("-")[1]) for r in findings(proj)] + legacy_ids(proj) + [0]) + 1
+        rec = {"event": "add", "id": f"IF-{n:03d}", "ts": lib.utc_now(), "slice": str(a.slice_name),
+               "sprint": a.sprint, "where": a.where, "finding": a.finding, "decision": a.decision,
+               "root_cause": a.root_cause, "actor": a.actor}
+        if a.matches_entry:
+            rec["matches_entry"] = a.matches_entry
+        lib.append_jsonl(proj / ".aeom" / "findings.jsonl", rec)
+        print(f"OK: {rec['id']} logged ({a.root_cause})")
+        if a.matches_entry:
+            print(f"REPEAT: {a.matches_entry} already described this. Tell the Knowledge Manager the pack missed it.")
+        return 0
+
+    if c == "list":
+        rows = [r for r in findings(proj) if not a.slice_name or r["slice"] == str(a.slice_name)]
+        if a.as_json:
+            print(json.dumps(rows, indent=2, ensure_ascii=False))
+        else:
+            for r in rows:
+                print(f"  {r['id']} slice {r['slice']} [{r['root_cause']}] {r['where']}: {r['finding']}")
+            print(f"RESULT: {len(rows)} finding(s)")
+        return 0
+
+    if c == "stats":
+        s = {**count(proj), "escalations": len(escalations(proj)),
+             "escalations_open": sum(e["open"] for e in escalations(proj))}
+        print(json.dumps(s, indent=2) if a.as_json else
+              f"{s['total']} finding(s): {s['by_root_cause']}; {s['repeats']} repeat(s); "
+              f"{s['escalations']} escalation(s), {s['escalations_open']} open")
+        return 0
+
+    if c == "forward":
+        if not a.slice_name:
+            lib.die("forward needs --slice (the slice that just closed)")
+        rows = [r for r in findings(proj) if r["slice"] == str(a.slice_name)]
+        by: dict[str, list[dict]] = {}
+        for r in rows:
+            by.setdefault(r["root_cause"], []).append(r)
+        print(f"# Findings of slice {a.slice_name} to apply forward ({len(rows)})\n")
+        for cause in sorted(by, key=lambda k: -len(by[k])):
+            print(f"## {cause} ({len(by[cause])})")
+            for r in by[cause]:
+                print(f"- {r['id']} {r['where']}: {r['finding']} -> {r['decision']}")
+            print()
+        print("Forward step (knowledge-phase model, playbooks/implement.md §6): for each class above, search the "
+              "sections of the slices not built yet for the same error. Fix them in ONE batched change request per "
+              "artifact, citing these ids. Do not wait for the next slice to find them again.")
+        return 0
+
+    if c == "escalate":
+        types = decision_types()
+        if not (a.decision_type and a.question and a.actor):
+            lib.die("escalate needs --decision-type, --question and --actor")
+        if types and a.decision_type not in types:
+            lib.die(f"--decision-type must be one of {types} (governance_rules.json#decision_rights)")
+        n = len(escalations(proj)) + 1
+        lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", {
+            "event": "raise", "id": f"ESC-{n:03d}", "ts": lib.utc_now(), "decision_type": a.decision_type,
+            "question": a.question, "actor": a.actor})
+        print(f"OK: ESC-{n:03d} raised ({a.decision_type}). This decision is the owner's: ask, and wait for the answer.")
+        return 0
+
+    if not (a.id and a.outcome and (a.owner or "").strip() and len((a.said or "").strip()) >= 2):
+        lib.die("answer needs --id, --outcome, --owner and --said \"<the owner's words>\"")
+    e = next((x for x in escalations(proj) if x["id"] == a.id), None)
+    if e is None or not e["open"]:
+        lib.die(f"{a.id} is not an open escalation")
+    lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", {
+        "event": "answer", "id": a.id, "ts": lib.utc_now(), "outcome": a.outcome, "owner": a.owner.strip(),
+        "said": a.said.strip()})
+    print(f"OK: {a.id} answered ({a.outcome})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

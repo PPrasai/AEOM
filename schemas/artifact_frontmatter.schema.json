@@ -18,8 +18,8 @@
   "properties": {
     "artifact_id": {
       "type": "string",
-      "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP|ACC)-[a-z0-9-]+-[0-9]{3,}$",
-      "description": "Stable forever. Prefix encodes type: VIS vision, PO product_overview, FM feasibility_matrix, AS architecture_spec, SPEC specification, CON contract, TOR trade_off_record, DIS discovery, SPK spike_report, AIP aeom_improvement_proposal. ACC acceptance_suite (AIP-aeom-core-007)."
+      "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP|ACC|INC)-[a-z0-9-]+-[0-9]{3,}$",
+      "description": "Stable forever. Prefix encodes type: VIS vision, PO product_overview, FM feasibility_matrix, AS architecture_spec, SPEC specification, CON contract, TOR trade_off_record, DIS discovery, SPK spike_report, AIP aeom_improvement_proposal. ACC acceptance_suite (AIP-aeom-core-007). INC increment (AIP-aeom-core-011)."
     },
     "artifact_type": {
       "type": "string",
@@ -34,7 +34,8 @@
         "discovery",
         "spike_report",
         "aeom_improvement_proposal",
-        "acceptance_suite"
+        "acceptance_suite",
+        "increment"
       ]
     },
     "project": {
@@ -75,7 +76,7 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP|ACC)-[a-z0-9-]+-[0-9]{3,}$"
+        "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP|ACC|INC)-[a-z0-9-]+-[0-9]{3,}$"
       },
       "description": "Upstream artifact IDs. Targets must be in state frozen/implemented/verified."
     },
@@ -84,7 +85,7 @@
         "string",
         "null"
       ],
-      "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP|ACC)-[a-z0-9-]+-[0-9]{3,}$",
+      "pattern": "^(VIS|PO|FM|AS|SPEC|CON|TOR|DIS|SPK|AIP|ACC|INC)-[a-z0-9-]+-[0-9]{3,}$",
       "description": "Artifact this one replaces; the referenced artifact must transition to 'superseded' when this one freezes."
     },
     "owners": {
@@ -151,7 +152,10 @@
         "spec_error",
         "performance_budget",
         "compatibility",
-        "other"
+        "other",
+        "plan_ambiguity",
+        "plan_contradiction",
+        "toolchain"
       ],
       "description": "discovery only (AIP-aeom-core-007): root-cause class, feeds harness/metrics.json#discovery_root_causes."
     },
@@ -166,6 +170,28 @@
         "production"
       ],
       "description": "discovery only (AIP-aeom-core-007): who found it. owner/production = escaped the build loop."
+    },
+    "change_class": {
+      "enum": [
+        "",
+        "defect",
+        "gap",
+        "new_wish"
+      ],
+      "description": "discovery and increment (AIP-aeom-core-011): defect = the product breaks an acceptance item; gap = the plan missed something inside the frozen scope; new_wish = outside the frozen scope. Only defect and gap count against the method."
+    },
+    "found_in": {
+      "enum": [
+        "",
+        "planning",
+        "build",
+        "release"
+      ],
+      "description": "discovery (AIP-aeom-core-011): when it was found. A scope gap the owner finds during planning did not escape the build loop."
+    },
+    "matches_entry": {
+      "type": "string",
+      "description": "discovery (AIP-aeom-core-011): the knowledge entry (KE-nnnn) that already described this, if any: a repeat mistake."
     }
   },
   "allOf": [
