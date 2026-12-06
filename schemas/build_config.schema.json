@@ -65,7 +65,9 @@
           "retry": {"type": "integer", "minimum": 0, "maximum": 2, "description": "AIP-011. Re-run up to n times on failure. A pass on a re-run is recorded as FLAKY. Ignored at stage done."},
           "capability_cmd": {"type": "string", "description": "AIP-011. Command used at --stage capability in place of cmd; {capability} is replaced by the capability id (e.g. only the specs tagged with it). The report is marked narrowed."},
           "qa": {"type": "array", "items": {"type": "string"}, "description": "AIP-011. Architecture Spec §5 scenario ids (QA-nn) this check verifies."},
-          "invariants": {"type": "array", "items": {"type": "string"}, "description": "AIP-011. Contract invariants this check enforces, as '<CON id>#I-nn'."}
+          "invariants": {"type": "array", "items": {"type": "string"}, "description": "AIP-011. Contract invariants this check enforces, as '<CON id>#I-nn'."},
+          "select": {"enum": ["impact"], "description": "AIP-012. 'impact': {specs} in cmd is replaced by the tests .aeom/impact.json picks for the change (impact.py select), or by nothing when it picks them all. Below --stage done only; a run of a subset is marked narrowed (not transition evidence)."},
+          "ci": {"type": "boolean", "description": "AIP-012. CI runs this check on every push (.aeom/impact.json#ci). At --stage full, capability and done a clean, pushed HEAD takes the CI result for that commit instead of running locally (not narrowed). At done the CI result is required."}
         }
       }
     }

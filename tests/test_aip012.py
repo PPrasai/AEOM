@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Self-test for AIP-aeom-core-012: test selection by blast radius, CI watching, miss triage and verify-fix.
+
+    python aeom/tests/test_aip012.py
+
+Builds a throwaway git project with a small app, eight e2e specs, an import graph and a fake CI, then drives
+scripts/impact.py and scripts/build_gate.py through the whole loop: select, gate narrowing, CI stand-in,
+a miss, a rejected widening fix, a rejected fix that names the test, a rejected broad fix, an accepted fix,
+and the other triage causes. Exit 0 iff every check behaves as specified.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+if os.name == "nt" and not sys.flags.utf8_mode:
+    sys.exit(subprocess.call([sys.executable, "-X", "utf8", *sys.argv]))
+os.environ["PYTHONUTF8"] = "1"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_build_loop as t  # noqa: E402
+from test_aip011 import git, set_cfg, gate, names  # noqa: E402
+
+S, PY = t.S, t.PY
+check, run = t.check, t.run
+GIT = shutil.which("git")
+
+SPECS = {
+    "members": "test('members', async ({ page }) => { await page.goto('/members'); });",
+    "staff": "test('staff', async ({ page }) => { await page.goto('/staff/roles'); });",
+    "home": "test('home', async ({ page }) => { await page.goto('/'); });",
+    "settings": "test('settings', async ({ page }) => { await page.goto('/settings');\n"
+                "  await expect(page.getByRole('button', { name: 'Save changes' })).toBeVisible(); });",
+    "billing": "test('billing', async ({ page }) => { await page.goto('/billing'); });",
+    "profile": "test('profile', async ({ page }) => { await page.goto('/profile'); });",
+    "search": "test('search', async ({ page }) => { await page.goto('/search?q=x'); });",
+    "help": "test('help', async ({ page }) => { await page.goto('/help#top'); });",
+}
+EDGES = [["src/app/members/page.tsx", "src/shared/ui/Button.tsx"],
+         ["src/app/staff/roles/page.tsx", "src/shared/ui/Text.tsx"],
+         ["src/app/settings/page.tsx", "src/shared/ui/Text.tsx"],
+         ["src/app/page.tsx", "src/shared/ui/Text.tsx"],
+         ["src/i18n/index.ts", "messages/en.json"]]
+
+
+def impact(proj: Path, *args: str) -> subprocess.CompletedProcess:
+    return run(str(S / "impact.py"), args[0], "--project", str(proj), *args[1:])
+
+
+def commit(proj: Path, msg: str) -> str:
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", msg)
+    return git(proj, "rev-parse", "HEAD")
+
+
+def write(proj: Path, rel: str, text: str) -> None:
+    p = proj / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+
+
+def ci_result(proj: Path, sha: str, conclusion: str, failed: list[str] | None, report: bool = True) -> None:
+    """What the fake CI says about a commit: a Playwright-shaped report with the failed spec files."""
+    rec = {"state": "done", "conclusion": conclusion, "url": f"ci://{sha[:7]}"}
+    if report:
+        suites = [{"file": f"{n}.spec.ts", "specs": [{"title": n, "tests": [
+            {"status": "unexpected" if f"tests/e2e/{n}.spec.ts" in (failed or []) else "expected"}]}]}
+                  for n in SPECS]
+        write(proj, f"ci/{sha}.report.json", json.dumps({"suites": suites}))
+        rec["report_file"] = f"ci/{sha}.report.json"
+    write(proj, f"ci/{sha}.json", json.dumps(rec))
+
+
+def adapter(proj: Path, **over) -> dict:
+    cfg = {"version": 1, "specs": ["tests/e2e/*.spec.ts"],
+           "graph": {"cmd": f'"{PY}" graph.py', "format": "edges"},
+           "rules": [{"id": "route-url", "kind": "path_token", "why": "a route file is the page its URL opens",
+                      "files": "src/app/*page.tsx",
+                      "transforms": [["^src/app", ""], ["/page\\.tsx$", ""], ["^page\\.tsx$", ""]]}],
+           "ignore": ["docs/*", "ci/*"], "fallback": "all",
+           "ci": {"provider": "command", "status_cmd": f'"{PY}" ci_status.py {{sha}}'},
+           "guards": {"max_rule_spec_share": 0.25, "max_rule_commit_share": 0.5, "replay_commits": 10}}
+    cfg.update(over)
+    (proj / ".aeom" / "impact.json").write_text(json.dumps(cfg, indent=2))
+    return cfg
+
+
+def setup(ws: Path) -> tuple[Path, Path]:
+    proj = t.make_project(ws)
+    (proj / ".gitignore").write_text(".aeom/\nci/\ne2e_args.json\n")   # the fake CI and the arg recorder
+    for n, body in SPECS.items():
+        write(proj, f"tests/e2e/{n}.spec.ts", body + "\n")
+    for a, b in EDGES:
+        write(proj, a, f"import x from '{b}';\n")
+        if not b.endswith(".json"):
+            write(proj, b, "export default 1;\n")
+    write(proj, "messages/en.json", '{\n  "save": "Save changes",\n  "title": "Settings"\n}\n')
+    write(proj, "docs/readme.md", "notes\n")
+    write(proj, "graph.py", "import json\nprint(json.dumps({'edges': " + json.dumps(EDGES) + "}))\n")
+    write(proj, "ci_status.py",
+          "import json,os,sys\np=os.path.join('ci',sys.argv[1]+'.json')\n"
+          "print(open(p).read() if os.path.exists(p) else json.dumps({'state':'missing','why':'no run'}))\n")
+    write(proj, "record_args.py", "import sys,json\nopen('e2e_args.json','w').write(json.dumps(sys.argv[1:]))\n")
+    adapter(proj)
+    set_cfg(proj, stop_stage=None, checks={
+        "fast": [{"name": "typecheck", "cmd": f'"{PY}" -c "print(0)"'}],
+        "full": [{"name": "e2e", "cmd": f'"{PY}" record_args.py {{specs}}', "select": "impact", "ci": True,
+                  "cache": False}]})
+    git(proj, "init", "-q", "-b", "main")
+    remote = ws / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(remote)], capture_output=True)
+    git(proj, "remote", "add", "origin", str(remote))
+    commit(proj, "app")
+    git(proj, "push", "-q", "-u", "origin", "main")
+    return proj, remote
+
+
+def picked(proj: Path) -> dict:
+    r = impact(proj, "select", "--json", "--no-record", "--base", "HEAD")
+    return json.loads(r.stdout) if r.returncode == 0 else {"error": r.stderr, "selected": {}}
+
+
+def selection(ws: Path) -> None:
+    proj, _ = setup(ws)
+    write(proj, "src/shared/ui/Button.tsx", "export default 2;\n")
+    sel = picked(proj)
+    check("a changed shared component picks the test of the page that imports it (graph + route rule), only it",
+          list(sel["selected"]) == ["tests/e2e/members.spec.ts"] and not sel["all"], json.dumps(sel)[:500])
+    git(proj, "checkout", "-q", "--", ".")
+    write(proj, "src/shared/ui/Text.tsx", "export default 3;\n")
+    sel = picked(proj)
+    check("a component used by three pages picks exactly their three tests, '/' matched only as the home URL",
+          sorted(sel["selected"]) == ["tests/e2e/home.spec.ts", "tests/e2e/settings.spec.ts",
+                                      "tests/e2e/staff.spec.ts"], json.dumps(sel)[:600])
+    git(proj, "checkout", "-q", "--", ".")
+    write(proj, "docs/readme.md", "more notes\n")
+    sel = picked(proj)
+    check("an ignored change picks nothing (and is not 'all')", sel["selected"] == {} and not sel["all"])
+    git(proj, "checkout", "-q", "--", ".")
+    write(proj, "src/lib/new_thing.ts", "export const y = 1;\n")
+    sel = picked(proj)
+    check("a changed file nothing accounts for picks every test (an unknown change never selects less)",
+          sel["all"] and len(sel["selected"]) == len(SPECS) and sel["unmapped"] == ["src/lib/new_thing.ts"])
+    (proj / "src/lib/new_thing.ts").unlink()
+
+    # the gate: narrowed below done, everything at done
+    write(proj, "src/shared/ui/Button.tsx", "export default 4;\n")
+    rep = gate(proj, "full")
+    args = json.loads((proj / "e2e_args.json").read_text())
+    e2e = next((c for c in rep["checks"] if c["name"] == "e2e"), {})
+    check("a 'select: impact' check runs only the picked tests and is marked narrowed (not evidence)",
+          args == ["tests/e2e/members.spec.ts"] and e2e.get("narrowed") and rep.get("narrowed"),
+          json.dumps(rep)[:700])
+    git(proj, "checkout", "-q", "--", ".")
+    write(proj, "docs/readme.md", "x\n")
+    rep = gate(proj, "full")
+    e2e = next((c for c in rep["checks"] if c["name"] == "e2e"), {})
+    check("when no test can be affected the check passes without running, still narrowed",
+          e2e.get("pass") and e2e.get("narrowed") and "no test" in e2e.get("tail", ""), json.dumps(e2e))
+    git(proj, "checkout", "-q", "--", ".")
+
+
+def ci_loop(ws: Path) -> None:
+    proj, _ = setup(ws)
+    a = proj / ".aeom"
+    base = git(proj, "rev-parse", "HEAD")
+    ci_result(proj, base, "success", [])
+    r = impact(proj, "ci-check", "--sha", base)
+    st = json.loads((a / "impact" / "ci_state.json").read_text())
+    check("a green CI run is recorded as the base for the next comparison", r.returncode == 0
+          and st.get("last_green") == base, r.stdout + r.stderr)
+
+    rep = gate(proj, "full")
+    e2e = next((c for c in rep["checks"] if c["name"] == "e2e"), {})
+    check("on a clean, pushed HEAD the CI result stands in for the check (complete, not narrowed)",
+          e2e.get("from_ci") and e2e.get("pass") and not rep.get("narrowed") and not (proj / "e2e_args.json").exists(),
+          json.dumps(rep)[:700])
+
+    # a change CI catches but selection does not: the message text the settings test asserts on
+    write(proj, "messages/en.json", '{\n  "save": "Save all",\n  "title": "Settings"\n}\n')
+    sha = commit(proj, "shorter save label")
+    git(proj, "push", "-q")
+    ci_result(proj, sha, "failure", ["tests/e2e/settings.spec.ts"])
+    r = impact(proj, "ci-check", "--sha", sha, "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    check("a test that failed in CI but was not picked is recorded as a miss",
+          r.returncode == 1 and [m["spec"] for m in out.get("misses", [])] == ["tests/e2e/settings.spec.ts"],
+          r.stdout + r.stderr)
+    rep = gate(proj, "fast")
+    check("an open miss turns even the fast stage red", rep["result"] == "red"
+          and any("impact miss M-001" in p for p in rep["problems"]), json.dumps(rep["problems"]))
+    r = impact(proj, "ci-check", "--sha", sha)
+    check("checking the same CI run again does not open the miss twice",
+          len({e["id"] for e in t_jsonl(a / "impact" / "misses.jsonl")}) == 1)
+
+    r = impact(proj, "triage", "--id", "M-001", "--cause", "missing_link", "--evidence", "", "--actor", "agent")
+    check("triage needs evidence", r.returncode != 0)
+    r = impact(proj, "triage", "--id", "M-001", "--cause", "missing_link", "--actor", "agent", "--evidence",
+               "settings.spec asserts the button text 'Save changes' that messages/en.json defines; no edge models "
+               "a message text read by a test")
+    rep = gate(proj, "fast")
+    check("a triaged missing_link miss keeps the gate red until verify-fix accepts a fix",
+          r.returncode == 0 and rep["result"] == "red" and any("fix not verified" in p for p in rep["problems"]),
+          r.stdout + json.dumps(rep["problems"]))
+
+    good = {"id": "message-text", "kind": "diff_tokens", "why": "a test asserts on a text its page reads from "
+            "the message catalogue", "files": "messages/*.json", "token_regex": "\":\\s*\"([^\"]+)\"",
+            "min_length": 4}
+    cfg = json.loads((a / "impact.json").read_text())
+
+    widened = dict(cfg, widen=[{"paths": ["messages/*"], "specs": ["tests/e2e/*.spec.ts"], "why": "shrug"}])
+    (a / "impact.json").write_text(json.dumps(widened))
+    r = impact(proj, "verify-fix", "--id", "M-001")
+    check("a fix that widens (every test on a messages change) is rejected", r.returncode == 1
+          and "'widen' changed" in r.stdout, r.stdout + r.stderr)
+
+    named = dict(cfg, rules=cfg["rules"] + [{"id": "msg", "kind": "name_match", "files": "messages/*.json",
+                                             "capture": "messages/(.*)\\.json", "spec_regex": "settings"}])
+    (a / "impact.json").write_text(json.dumps(named))
+    r = impact(proj, "verify-fix", "--id", "M-001")
+    check("a fix that names the missed test is rejected", r.returncode == 1 and "names the failed test" in r.stdout,
+          r.stdout + r.stderr)
+
+    broad = dict(cfg, rules=cfg["rules"] + [dict(good, id="any-char", token_regex="(.)", min_length=1)])
+    (a / "impact.json").write_text(json.dumps(broad))
+    r = impact(proj, "verify-fix", "--id", "M-001")
+    check("a fix that picks most tests whenever it fires is rejected by the guards", r.returncode == 1
+          and "too broad" in r.stdout, r.stdout + r.stderr)
+
+    fixed = dict(cfg, rules=cfg["rules"] + [good])
+    (a / "impact.json").write_text(json.dumps(fixed))
+    r = impact(proj, "verify-fix", "--id", "M-001", "--json")
+    rep_fix = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    cases = json.loads((a / "impact" / "replays.json").read_text())["cases"] if (a / "impact" / "replays.json").exists() else []
+    check("the correct link (a changed message text found in a test) is accepted and becomes a replay case",
+          r.returncode == 0 and rep_fix.get("miss_replay", {}).get("reasons") == ["message-text"]
+          and [c["spec"] for c in cases] == ["tests/e2e/settings.spec.ts"], r.stdout + r.stderr)
+    rep = gate(proj, "fast")
+    check("with the miss closed the gate is green again", rep["result"] == "green", json.dumps(rep["problems"]))
+
+    # a later fix that breaks an earlier replay case is rejected
+    (a / "impact.json").write_text(json.dumps(dict(fixed, rules=cfg["rules"] + [dict(good, min_length=40)])))
+    write(proj, "src/app/billing/page.tsx", "export default 1;\n")
+    sha2 = commit(proj, "billing page")
+    git(proj, "push", "-q")
+    ci_result(proj, sha2, "failure", ["tests/e2e/billing.spec.ts", "tests/e2e/help.spec.ts"])
+    r = impact(proj, "ci-check", "--sha", sha2, "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    check("a failure the selection picked is 'caught', one it did not is a miss",
+          out.get("caught") == ["tests/e2e/billing.spec.ts"] and [m["spec"] for m in out.get("misses", [])]
+          == ["tests/e2e/help.spec.ts"], r.stdout + r.stderr)
+    impact(proj, "triage", "--id", "M-002", "--cause", "missing_link", "--evidence", "unclear", "--actor", "agent")
+    (a / "impact.json").write_text(json.dumps(dict(fixed, rules=cfg["rules"] + [
+        dict(good, min_length=40), {"id": "hash-url", "kind": "content_ref", "files": "src/app/*page.tsx",
+                                    "transforms": [["^src/app/billing/page\\.tsx$", "#top"]]}])))
+    r = impact(proj, "verify-fix", "--id", "M-002")
+    check("a fix that stops an earlier replay case from being picked is rejected", r.returncode == 1
+          and "replay case M-001" in r.stdout, r.stdout + r.stderr)
+
+    r = impact(proj, "triage", "--id", "M-002", "--cause", "spec_interference", "--evidence", "x",
+               "--actor", "agent")
+    check("spec_interference needs the commit that fixed the tests", r.returncode != 0)
+    r = impact(proj, "triage", "--id", "M-002", "--cause", "flaky", "--actor", "agent",
+               "--evidence", "help.spec failed on the base commit too (run ci://base)")
+    check("a flaky miss closes without touching the adapter and is logged as flaky", r.returncode == 0
+          and "help.spec.ts" in (a / "evidence" / "flaky_log.jsonl").read_text(), r.stdout + r.stderr)
+    (a / "impact.json").write_text(json.dumps(fixed))
+
+    # a CI run with no test report (a workflow that never ran) is a problem on its own
+    sha3 = git(proj, "rev-parse", "HEAD")
+    ci_result(proj, sha3, "failure", None, report=False)
+    r = impact(proj, "ci-check", "--sha", sha3)
+    rep = gate(proj, "fast")
+    check("a CI run that ran no tests turns the gate red", r.returncode == 1 and rep["result"] == "red"
+          and any("CI ran no tests" in p for p in rep["problems"]), r.stdout + json.dumps(rep["problems"]))
+    ci_result(proj, sha3, "success", [])
+    impact(proj, "ci-check", "--sha", sha3)
+    rep = gate(proj, "fast")
+    check("a later CI run with tests clears it", rep["result"] == "green", json.dumps(rep["problems"]))
+
+    rep = gate(proj, "done")
+    e2e = next((c for c in rep["checks"] if c["name"] == "e2e"), {})
+    check("stage done takes the e2e result from CI, never a narrowed local run", e2e.get("from_ci")
+          and not e2e.get("narrowed"), json.dumps(e2e))
+
+
+def commit_guard(ws: Path) -> None:
+    proj, _ = setup(ws)
+    for i in range(6):                                   # ordinary history: billing page edits
+        write(proj, "src/app/billing/page.tsx", f"export default {i};\n")
+        commit(proj, f"billing {i}")
+    write(proj, "src/app/billing/page.tsx", "export default 99;\n")
+    write(proj, "messages/en.json", '{\n  "save": "Save all",\n  "title": "Settings"\n}\n')
+    sha = commit(proj, "billing and label")
+    ci_result(proj, sha, "failure", ["tests/e2e/settings.spec.ts"])
+    impact(proj, "ci-check", "--sha", sha)
+    impact(proj, "triage", "--id", "M-001", "--cause", "missing_link", "--evidence", "label text", "--actor", "agent")
+    cfg = json.loads((proj / ".aeom" / "impact.json").read_text())
+    always = {"id": "any-source", "kind": "name_match", "files": "src/*", "capture": "^(src)/", "spec_regex": "e2e/se"}
+    (proj / ".aeom" / "impact.json").write_text(json.dumps(dict(cfg, rules=cfg["rules"] + [always])))
+    r = impact(proj, "verify-fix", "--id", "M-001")
+    check("a narrow-looking rule that fires on every commit is rejected by the commit-share guard",
+          r.returncode == 1 and "does not tell changes apart" in r.stdout, r.stdout + r.stderr)
+
+
+def t_jsonl(p: Path) -> list[dict]:
+    return [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
+
+
+def main() -> int:
+    if not GIT:
+        print("git is required")
+        return 1
+    for fn in (selection, ci_loop, commit_guard):
+        ws = Path(tempfile.mkdtemp(prefix="aeom-012-"))
+        try:
+            fn(ws)
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            check(f"{fn.__name__} ran to the end", False, f"{e}\n{traceback.format_exc()}")
+        finally:
+            shutil.rmtree(ws, ignore_errors=True)
+    failed = [n for n, ok, _ in t.RESULTS if not ok]
+    print(f"\n{len(t.RESULTS) - len(failed)}/{len(t.RESULTS)} checks behaved as specified")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -39,6 +39,14 @@ AIP-aeom-core-011:
                 a partial report like --only-failed.
     timings     every executed check is appended to .aeom/evidence/check_timings.jsonl, saved or not.
 
+AIP-aeom-core-012 (projects with .aeom/impact.json):
+    select      a check with "select": "impact" runs only the tests impact.py picks for the change ({specs} in
+                its cmd); a subset is marked narrowed. Never at --stage done.
+    ci          a check with "ci": true takes the CI result of a clean, pushed HEAD at --stage full, capability
+                and done instead of running here (complete evidence, not narrowed). Done requires it.
+    misses      an open CI miss (a test that failed in CI but was not picked) or a CI that ran no tests turns
+                every stage red until it is triaged and fixed (impact.py triage / verify-fix).
+
 Evidence: .aeom/evidence/gate-<stage>-<UTC>.json (unless --no-save). Exit 0 green, 1 red.
 """
 from __future__ import annotations
@@ -156,12 +164,77 @@ def _once(cmd: str, cwd: Path, timeout: int, env: dict | None) -> tuple[int, str
     return code, out, round(time.time() - t0, 1)
 
 
+def _clean_and_pushed(proj: Path) -> str | None:
+    """HEAD's sha when the product tree has no uncommitted change and a remote branch holds HEAD, else None."""
+    st = lib.git(proj, "status", "--porcelain", "--", ".", ":(exclude).aeom", ":(exclude)**/.aeom/**")
+    sha = lib.git(proj, "rev-parse", "HEAD")
+    if st is None or st.strip() or not sha:
+        return None
+    remote = lib.git(proj, "branch", "-r", "--contains", sha.strip())
+    return sha.strip() if remote and remote.strip() else None
+
+
+def _from_ci(run: Run, chk: dict, base: dict) -> dict | None:
+    """AIP-012: the CI result for a clean, pushed HEAD stands in for running the check here."""
+    import impact  # noqa: E402  (same scripts dir)
+    icfg = impact.load_cfg(run.proj) if (run.proj / ".aeom" / impact.CONFIG).exists() else None
+    if not icfg or not icfg.get("ci"):
+        return None
+    sha = _clean_and_pushed(run.proj)
+    if not sha:
+        if run.stage == "done":
+            return {**base, "exit": 1, "pass": False, "duration_s": 0.0,
+                    "tail": "stage done takes this check from CI: commit and push the tree first"}
+        return None
+    res = impact.ci_result(run.proj, icfg, sha)
+    if res.get("state") == "done":
+        failed, _ = impact.failed_tests(res["report"], icfg["ci"].get("format", "playwright-json"))
+        ok = res.get("conclusion") == "success" and not failed
+        return {**base, "exit": 0 if ok else 1, "pass": ok, "duration_s": 0.0, "from_ci": res.get("url") or True,
+                "tail": "" if ok else "CI failed at " + sha[:12] + (": " + ", ".join(sorted(failed)[:20]) if failed
+                                                                     else f" ({res.get('conclusion')})")}
+    if res.get("state") == "broken":
+        return {**base, "exit": 1, "pass": False, "duration_s": 0.0, "from_ci": res.get("url") or True,
+                "tail": res.get("why", "CI ran no tests")}
+    if run.stage == "done":
+        return {**base, "exit": 1, "pass": False, "duration_s": 0.0,
+                "tail": f"stage done needs the CI result for {sha[:12]}: {res.get('state')} "
+                        f"({res.get('why', 'not finished')})"}
+    return None
+
+
+def _impact_cmd(run: Run, chk: dict, cmd: str) -> tuple[str, bool, str]:
+    """(command, narrowed, note) for a check with "select": "impact"."""
+    import impact  # noqa: E402  (same scripts dir)
+    icfg = impact.load_cfg(run.proj) if (run.proj / ".aeom" / impact.CONFIG).exists() else None
+    if run.stage == "done" or not icfg:
+        return cmd.replace("{specs}", ""), False, ""
+    sel = impact.select(run.proj, icfg, impact.default_base(run.proj))
+    impact.record(run.proj, sel)
+    if sel["all"]:
+        return cmd.replace("{specs}", ""), False, "impact: every test picked"
+    specs = " ".join(f'"{s}"' for s in sel["selected"])
+    return cmd.replace("{specs}", specs), True, f"impact: {len(sel['selected'])}/{sel['total_specs']} tests picked"
+
+
 def run_check(run: Run, group: str, chk: dict) -> dict:
     cfg, cwd = run.cfg, run.cwd(chk)
-    cmd, narrowed = chk["cmd"], False
+    cmd, narrowed, note = chk["cmd"], False, ""
     if run.stage == "capability" and run.capability and chk.get("capability_cmd"):
         cmd, narrowed = chk["capability_cmd"].replace("{capability}", run.capability), True
     base = {"group": group, "name": chk["name"], "cmd": cmd, "cwd": str(cwd)}
+    if chk.get("ci") and run.stage in {"full", "capability", "done"}:
+        r = _from_ci(run, chk, base)
+        if r is not None:
+            return r
+    if chk.get("select") == "impact" and not narrowed:
+        cmd, narrowed, note = _impact_cmd(run, chk, cmd)
+        base["cmd"] = cmd
+        if note:
+            base["impact"] = note
+        if narrowed and cmd.strip() == chk["cmd"].replace("{specs}", "").strip():
+            return {**base, "narrowed": True, "exit": 0, "pass": True, "duration_s": 0.0,
+                    "tail": "impact: no test can be affected by this change"}
     if narrowed:
         base["narrowed"] = True
 
@@ -361,6 +434,8 @@ def run_gate(proj: Path, stage: str, capability: str | None = None, save: bool =
     if blockers:
         rep["problems"].append(f"open BLOCKER defect(s) {blockers} — the build stops until each is resolved "
                                f"with the owner's acknowledgement (defects.py resolve)")
+    import impact  # noqa: E402  (same scripts dir)
+    rep["problems"] += impact.open_problems(proj)          # AIP-012: CI misses and a CI that runs no tests
     majors = [d["id"] for d in opened if d["severity"] == "major"
               and (stage == "done" or (stage == "capability" and d.get("capability") == capability))]
     if majors:
@@ -462,6 +537,8 @@ def render(rep: dict) -> str:
         tag = "PASS" if c["pass"] else "FAIL"
         extra = f", FLAKY after {c['attempts']} attempts" if c.get("flaky") else ""
         lane = f", lane {c['from_lane']}" if c.get("from_lane") else ""
+        lane += f", from CI {c['from_ci']}" if c.get("from_ci") else ""
+        lane += f", {c['impact']}" if c.get("impact") else ""
         lines.append(f"  {tag}  {c['group']}/{c['name']}  (exit {c['exit']}, {c['duration_s']}s{extra}{lane})")
     if rep.get("skipped"):
         lines.append("  SKIPPED after the first red group: "

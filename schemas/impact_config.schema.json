@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aeom/schemas/impact_config.schema.json",
+  "title": "AEOM test selection adapter (<project>/.aeom/impact.json)",
+  "description": "AIP-aeom-core-012. How scripts/impact.py reads this project: its tests, its import graph, the rules that link a changed file to a test, and its CI. The engine is the harness's; this file is the project's. A fix after a CI miss may add or refine rules and the graph only (impact.py verify-fix); specs, widen, ignore, fallback and guards change only with the owner.",
+  "type": "object",
+  "required": ["version", "specs"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "specs": {
+      "type": "array", "minItems": 1, "items": {"type": "string"},
+      "description": "Globs (relative to the project folder) of the test files selection picks from, e.g. tests/e2e/*.spec.ts."
+    },
+    "graph": {
+      "type": "object", "required": ["cmd"], "additionalProperties": false,
+      "description": "A command that prints the import graph as JSON. A test that imports a changed file, directly or not, is picked.",
+      "properties": {
+        "cmd": {"type": "string", "minLength": 1},
+        "format": {"enum": ["depcruise", "edges"], "default": "edges",
+                   "description": "depcruise: dependency-cruiser --output-type json. edges: {\"edges\": [[importer, imported], ...]}."},
+        "cwd": {"type": "string"},
+        "prefix": {"type": "string", "description": "Prepended to graph paths to make them project-relative."},
+        "timeout_s": {"type": "integer", "minimum": 1}
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id", "kind"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$"},
+          "kind": {"enum": ["path_token", "diff_tokens", "name_match", "content_ref"]},
+          "why": {"type": "string", "description": "The kind of link this rule models, in one sentence."},
+          "files": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                    "description": "Globs of the changed (or affected) files the rule reads."},
+          "transforms": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2},
+                         "description": "path_token, content_ref: regex substitutions turning a file path into the token a test contains (e.g. a route file into its URL)."},
+          "param": {"type": "string", "description": "path_token: regex of a path parameter segment; it matches any value in the test (default \\[[^\\]]+\\])."},
+          "token_regex": {"type": "string", "description": "diff_tokens: regex over the changed lines; each match (or first group) is a token a test may contain (e.g. a changed message text)."},
+          "min_length": {"type": "integer", "minimum": 1},
+          "capture": {"type": "string", "description": "name_match: regex with groups over the file path."},
+          "spec_regex": {"type": "string", "description": "name_match: regex over test paths; {1}, {2} … are the captured groups."}
+        },
+        "allOf": [
+          {"if": {"properties": {"kind": {"const": "path_token"}}}, "then": {"required": ["files", "transforms"]}},
+          {"if": {"properties": {"kind": {"const": "diff_tokens"}}}, "then": {"required": ["files", "token_regex"]}},
+          {"if": {"properties": {"kind": {"const": "name_match"}}}, "then": {"required": ["files", "capture", "spec_regex"]}},
+          {"if": {"properties": {"kind": {"const": "content_ref"}}}, "then": {"required": ["files", "transforms"]}}
+        ]
+      }
+    },
+    "widen": {
+      "type": "array",
+      "description": "Shared paths whose change picks a fixed set of tests (e.g. the app shell picks the smoke tests). Changed only with the owner.",
+      "items": {"type": "object", "required": ["paths", "specs"], "additionalProperties": false,
+                "properties": {"paths": {"type": "array", "items": {"type": "string"}},
+                               "specs": {"type": "array", "items": {"type": "string"}},
+                               "why": {"type": "string"}}}
+    },
+    "ignore": {"type": "array", "items": {"type": "string"},
+               "description": "Globs of changed files that cannot affect any test (docs). Changed only with the owner."},
+    "fallback": {"enum": ["all", "none"], "default": "all",
+                 "description": "A changed file nothing accounts for picks every test (all). 'none' needs the owner."},
+    "ci": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "provider": {"enum": ["github", "command"], "default": "github"},
+        "workflow": {"type": "string", "description": "github: the workflow file name, e.g. ci.yml."},
+        "event": {"type": "string", "description": "github: only runs of this event (e.g. pull_request)."},
+        "artifact": {"type": "string", "description": "github: the uploaded artifact holding the test report."},
+        "report": {"type": "string", "description": "github: the report file inside the artifact, e.g. playwright.json."},
+        "format": {"enum": ["playwright-json", "failed-list"], "default": "playwright-json"},
+        "status_cmd": {"type": "string", "description": "command: prints {state, conclusion, url, report_file} for {sha}."}
+      }
+    },
+    "guards": {
+      "type": "object", "additionalProperties": false,
+      "description": "Limits verify-fix applies to a new or changed rule. Changed only with the owner.",
+      "properties": {
+        "max_rule_spec_share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "default": 0.25},
+        "max_rule_commit_share": {"type": "number", "exclusiveMinimum": 0, "maximum": 1, "default": 0.5},
+        "replay_commits": {"type": "integer", "minimum": 1, "default": 30},
+        "min_replay_commits": {"type": "integer", "minimum": 1, "default": 5, "description": "The commit-share guard applies once this many commits other than the miss commit were replayed."}
+      }
+    }
+  }
+}

@@ -17,6 +17,45 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-06 — AIP-aeom-core-012: test selection by blast radius, CI watching, adapter fixes that must be correct
+
+Proposal `.aeom/proposals/AIP-aeom-core-012-test-impact-selection.md` (draft, for the owner's review).
+**Instructions changed:** re-read `aeom/CLAUDE.md`, section "Build-loop rules" (new bullet "Test selection").
+
+### Who is affected
+
+| Project state | Effect |
+|---|---|
+| No `.aeom/impact.json` | None. Every gate behaves as before. |
+| Has `.aeom/impact.json` | Open CI misses and a CI with no test report turn every gate stage red. |
+| Its `build.json` check has `"select": "impact"` | Below `--stage done` that check runs only the picked tests (narrowed). |
+| Its `build.json` check has `"ci": true` | At `full`, `capability` and `done` a clean, pushed HEAD takes CI's result. `done` requires it. |
+
+### What a running build sees
+
+Nothing until the project adds `.aeom/impact.json`. The gate report shows `from CI <url>` or
+`impact: n/m tests picked` next to a check when they apply.
+
+### What planning sees
+
+Nothing new is required. A project with an e2e suite that takes minutes should add `.aeom/impact.json`
+(`schemas/impact_config.schema.json`) and the two check fields when its CI runs the whole suite.
+
+### What to do now
+
+- Adopting it is a `build.json` change: the owner approves it.
+- After every push: `python aeom/scripts/impact.py ci-check --project <dir>`.
+- A miss: `impact.py triage --id M-nnn --cause … --evidence "…"`. For `missing_link`, describe the link
+  as a rule in `.aeom/impact.json` and run `impact.py verify-fix --id M-nnn`. See `playbooks/implement.md` §2b.
+- Self-tests: `python aeom/tests/test_aip012.py` joins the other two.
+
+### Not changed
+
+Projects without `.aeom/impact.json`, the acceptance suite, reuse, lanes, and what counts as transition
+evidence: narrowed results never count, and `done` never accepts a subset.
+
+---
+
 ## 2026-12-05 — AIP-aeom-core-011: planning gates, faster gate runner, QA, Knowledge Manager
 
 Commit `a05ea03` (PR #1). Frozen by the owner on 2026-12-05. **Instructions changed:** re-read `aeom/CLAUDE.md`,

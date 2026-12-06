@@ -1,0 +1,697 @@
+#!/usr/bin/env python3
+"""impact — pick the tests a change can break, watch CI for the ones it missed, and accept only
+correct fixes to the project's adapter (AIP-aeom-core-012).
+
+The harness owns the logic; each project describes itself in .aeom/impact.json (schemas/impact_config.schema.json):
+how to read its import graph, which files are tests, and the rules that link a changed file to a test.
+
+Usage (run from anywhere; paths are relative to the project folder):
+    python impact.py select     --project <dir> [--base REF] [--json] [--format list|args] [--no-record]
+    python impact.py ci-check   --project <dir> [--sha SHA] [--report FILE --conclusion success|failure]
+    python impact.py triage     --project <dir> --id M-001 --cause missing_link|flaky|spec_interference|environment
+                                     --evidence "..." [--fix-commit SHA] --actor <who>
+    python impact.py verify-fix --project <dir> --id M-001 --actor <who>
+    python impact.py status     --project <dir> [--json]
+
+select      changed files since --base (default: the upstream of the branch, else HEAD) plus the working tree
+            and untracked files. Tests are picked by (1) the import graph: a test that imports, directly or not,
+            a changed file; (2) the rules; (3) `widen` entries for shared paths; (4) `fallback`: a changed file
+            that no graph node, rule, widen entry or `ignore` glob accounts for selects every test (`all`), so an
+            unknown change never selects less. Each picked test carries its reasons.
+ci-check    reads the CI result of a commit (GitHub through `gh`, or a report file for other CI systems), and
+            compares the failed tests with what `select` picks for the commits since the last green CI run.
+            A failed test that was not picked is a MISS, recorded open in .aeom/impact/misses.jsonl. A CI run that
+            ends without a test report (a broken workflow) is recorded as ci_broken. Both turn every gate stage red.
+triage      every miss gets one cause, with evidence:
+              missing_link       the change reached the test along a path the adapter does not model:
+                                 fix the adapter, then verify-fix. Only this cause changes the adapter.
+              flaky              the test fails without the change (base commit, or passes on a re-run): a defect.
+              spec_interference  the test failed because another test left state behind: fix the tests (--fix-commit).
+              environment        CI-only difference (OS, fresh database, ports): fix CI (--fix-commit).
+verify-fix  accepts an adapter change for a missing_link miss only if it is a correct improvement:
+              - it does not touch specs, widen, ignore, fallback or guards (no widening, no hiding);
+              - no new or changed rule names the failed test;
+              - re-selecting the miss commit now picks the test, for a reason the change added;
+              - replaying recent commits, each new or changed rule stays narrow (guards.max_rule_spec_share of
+                the tests when it fires; guards.max_rule_commit_share of the other commits, once there are
+                guards.min_replay_commits of them);
+              - every earlier replay case still picks its test.
+            Then the miss closes and becomes a permanent replay case (.aeom/impact/replays.json).
+
+Same inputs -> same verdict: no reasoning here. The graph is read from the current tree when replaying old
+commits (an approximation, stated in every replay report).
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import aeom_lib as lib
+
+CONFIG = "impact.json"
+CAUSES = ("missing_link", "flaky", "spec_interference", "environment")
+STRUCTURAL = ("specs", "widen", "ignore", "fallback", "guards")
+DEFAULT_GUARDS = {"max_rule_spec_share": 0.25, "max_rule_commit_share": 0.5, "replay_commits": 30,
+                  "min_replay_commits": 5}
+
+
+# --------------------------------------------------------------------------- config and files
+
+def idir(proj: Path) -> Path:
+    d = proj / ".aeom" / "impact"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def load_cfg(proj: Path) -> dict | None:
+    p = proj / ".aeom" / CONFIG
+    if not p.exists():
+        return None
+    cfg = lib.load_json(p)
+    errs = lib.validate_against("impact_config.schema.json", cfg)
+    if errs:
+        lib.die("impact.json schema: " + "; ".join(errs))
+    return cfg
+
+
+def guards(cfg: dict) -> dict:
+    return {**DEFAULT_GUARDS, **(cfg.get("guards") or {})}
+
+
+def match(path: str, globs) -> bool:
+    if isinstance(globs, str):
+        globs = [globs]
+    return any(fnmatch.fnmatch(path, g) for g in globs or [])
+
+
+def all_specs(proj: Path, cfg: dict) -> list[str]:
+    return [f for f in lib.list_files(proj) if match(f, cfg["specs"])]
+
+
+def read(proj: Path, rel: str) -> str:
+    try:
+        return (proj / rel).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def git(proj: Path, *args: str) -> str | None:
+    return lib.git(proj, *args)
+
+
+def head(proj: Path) -> str | None:
+    out = git(proj, "rev-parse", "HEAD")
+    return out.strip() if out else None
+
+
+def default_base(proj: Path) -> str:
+    up = git(proj, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    return up.strip() if up and up.strip() else "HEAD"
+
+
+# --------------------------------------------------------------------------- changes
+
+def changes(proj: Path, base: str, head_ref: str | None = None) -> dict[str, list[str]]:
+    """{file: changed lines (+/-, without the marker)} between base and head_ref (None: the working tree, plus
+    untracked files). Paths are relative to the project folder."""
+    rng = [base, head_ref] if head_ref else [base]
+    names = git(proj, "diff", "--name-only", "--relative", "--no-renames", *rng, "--", ".")
+    if names is None:
+        lib.die(f"git diff against {base} failed (is {proj} a git repository, and {base} a commit?)")
+    files = [f for f in names.splitlines() if f.strip()]
+    if not head_ref:
+        others = git(proj, "ls-files", "-o", "--exclude-standard", "--", ".") or ""
+        files += [f for f in others.splitlines() if f.strip()]
+    out: dict[str, list[str]] = {}
+    for f in sorted(set(files)):
+        if lib._is_harness_path(f):
+            continue
+        d = git(proj, "diff", "-U0", "--relative", "--no-renames", *rng, "--", f)
+        if d:
+            out[f] = [ln[1:] for ln in d.splitlines()
+                      if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+        else:          # untracked: every line is new
+            out[f] = read(proj, f).splitlines()
+    return out
+
+
+# --------------------------------------------------------------------------- graph
+
+def load_graph(proj: Path, cfg: dict) -> dict[str, set[str]] | None:
+    """Reverse import graph {file: files that import it}, or None when the project gives no graph."""
+    g = cfg.get("graph")
+    if not g:
+        return None
+    cwd = proj / (g.get("cwd") or ".")
+    p = subprocess.run(g["cmd"], shell=True, cwd=str(cwd), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=int(g.get("timeout_s", 300)))
+    if p.returncode != 0:
+        lib.die(f"graph.cmd failed (exit {p.returncode}): {(p.stderr or p.stdout)[-800:]}")
+    data = json.loads(p.stdout)
+    prefix = (g.get("prefix") or "").strip("/")
+    norm = lambda s: ((prefix + "/" if prefix else "") + s.replace("\\", "/").lstrip("./")).lstrip("/")  # noqa: E731
+    rev: dict[str, set[str]] = {}
+    if g.get("format", "edges") == "depcruise":
+        for m in data.get("modules", []):
+            src = norm(m["source"])
+            rev.setdefault(src, set())
+            for d in m.get("dependencies", []):
+                if d.get("resolved"):
+                    rev.setdefault(norm(d["resolved"]), set()).add(src)
+    else:
+        for a, b in data.get("edges", []):
+            rev.setdefault(norm(b), set()).add(norm(a))
+            rev.setdefault(norm(a), set())
+    return rev
+
+
+def dependents(rev: dict[str, set[str]] | None, changed: list[str]) -> set[str]:
+    """The changed files and everything that imports them, directly or not."""
+    seen = set(changed)
+    todo = list(changed)
+    while rev is not None and todo:
+        f = todo.pop()
+        for d in rev.get(f, ()):
+            if d not in seen:
+                seen.add(d)
+                todo.append(d)
+    return seen
+
+
+# --------------------------------------------------------------------------- rules
+
+PARAM_DEFAULT = r"\[[^\]]+\]"
+URL_END = r"(?=[\"'`?#\s)]|/[\"'`?#\s)]|$)"
+
+
+def path_token_regex(rule: dict, f: str) -> re.Pattern | None:
+    tok = f
+    for a, b in rule.get("transforms", []):
+        tok = re.sub(a, b, tok)
+    if tok is None:
+        return None
+    parts = re.split(f"({rule.get('param', PARAM_DEFAULT)})", tok)
+    body = "".join(r"[^/\"'`?#\s]+" if re.fullmatch(rule.get("param", PARAM_DEFAULT), p) else re.escape(p)
+                   for p in parts if p)
+    if not body:
+        body = "/"
+    return re.compile(r"(?<![\w/.-])" + body + URL_END)
+
+
+def apply_rules(proj: Path, cfg: dict, changed: dict[str, list[str]], affected: set[str], specs: list[str],
+                texts: dict[str, str]) -> dict[str, list[dict]]:
+    """{spec: [reason, …]} from the rules."""
+    picked: dict[str, list[dict]] = {}
+
+    def add(spec: str, rule: str, trigger: str, via: str) -> None:
+        picked.setdefault(spec, []).append({"rule": rule, "trigger": trigger, "via": via})
+
+    for rule in cfg.get("rules", []):
+        kind, rid = rule["kind"], rule["id"]
+        if kind == "path_token":
+            for f in sorted(x for x in affected if match(x, rule["files"])):
+                rx = path_token_regex(rule, f)
+                if rx is None:
+                    continue
+                for s in specs:
+                    m = rx.search(texts[s])
+                    if m:
+                        add(s, rid, f, m.group(0))
+        elif kind == "diff_tokens":
+            rx = re.compile(rule["token_regex"])
+            min_len = int(rule.get("min_length", 4))
+            for f in sorted(x for x in changed if match(x, rule["files"])):
+                toks = {t for ln in changed[f] for t in rx.findall(ln)}
+                toks = {t if isinstance(t, str) else next((x for x in t if x), "") for t in toks}
+                for t in sorted(x for x in toks if len(x) >= min_len):
+                    for s in specs:
+                        if t in texts[s]:
+                            add(s, rid, f, t)
+        elif kind == "name_match":
+            rx = re.compile(rule["capture"])
+            for f in sorted(x for x in affected if match(x, rule["files"])):
+                m = rx.search(f)
+                if not m:
+                    continue
+                spec_rx = rule["spec_regex"]
+                for i, g in enumerate(m.groups(), 1):
+                    spec_rx = spec_rx.replace("{" + str(i) + "}", re.escape(g or ""))
+                for s in specs:
+                    if re.search(spec_rx, s):
+                        add(s, rid, f, spec_rx)
+        elif kind == "content_ref":
+            # a test that mentions a changed file by a name derived from its path (e.g. a fixture, a page object)
+            for f in sorted(x for x in affected if match(x, rule["files"])):
+                tok = f
+                for a, b in rule.get("transforms", []):
+                    tok = re.sub(a, b, tok)
+                if not tok:
+                    continue
+                for s in specs:
+                    if tok in texts[s]:
+                        add(s, rid, f, tok)
+    return picked
+
+
+# --------------------------------------------------------------------------- selection
+
+def select(proj: Path, cfg: dict, base: str, head_ref: str | None = None, *,
+           rev: dict[str, set[str]] | None = None, graph_loaded: bool = False) -> dict:
+    changed = changes(proj, base, head_ref)
+    specs = all_specs(proj, cfg)
+    if not graph_loaded:
+        rev = load_graph(proj, cfg)
+    affected = dependents(rev, list(changed))
+    texts = {s: read(proj, s) for s in specs}
+    picked: dict[str, list[dict]] = {}
+
+    reach: dict[str, set[str]] = {}
+    for s in specs:                                   # (1) the import graph, and a changed test itself
+        if s in changed:
+            picked.setdefault(s, []).append({"rule": "changed", "trigger": s, "via": "the test changed"})
+        elif s in affected:
+            trigger = "?"
+            for c in changed:
+                if c not in reach:
+                    reach[c] = dependents(rev, [c])
+                if s in reach[c]:
+                    trigger = c
+                    break
+            picked.setdefault(s, []).append({"rule": "graph", "trigger": trigger, "via": "imports"})
+    for s, rs in apply_rules(proj, cfg, changed, affected, specs, texts).items():     # (2) rules
+        picked.setdefault(s, []).extend(rs)
+    for w in cfg.get("widen", []):                    # (3) shared paths
+        hits = [c for c in changed if match(c, w["paths"])]
+        if hits:
+            for s in specs:
+                if match(s, w["specs"]):
+                    picked.setdefault(s, []).append({"rule": "widen", "trigger": hits[0], "via": w.get("why", "")})
+
+    rule_files = [r["files"] for r in cfg.get("rules", []) if "files" in r]
+    nodes = set(rev) if rev is not None else set()
+    unmapped = [c for c in changed
+                if not match(c, cfg.get("ignore", []))
+                and c not in nodes and c not in specs
+                and not any(match(c, g) for g in rule_files)
+                and not any(match(c, w["paths"]) for w in cfg.get("widen", []))]
+    everything = bool(unmapped) and cfg.get("fallback", "all") == "all"
+    if everything:                                    # (4) an unknown change never selects less
+        for s in specs:
+            picked.setdefault(s, []).append({"rule": "fallback", "trigger": unmapped[0],
+                                             "via": "a changed file nothing accounts for"})
+    return {"base": base, "head": head_ref or "worktree", "changed": sorted(changed), "unmapped": unmapped,
+            "fallback": everything, "all": everything or (bool(specs) and len(picked) == len(specs)), "total_specs": len(specs),
+            "selected": {s: picked[s] for s in sorted(picked)}, "adapter_hash": lib.canonical_hash(cfg)}
+
+
+def record(proj: Path, sel: dict) -> None:
+    lib.append_jsonl(idir(proj) / "selections.jsonl",
+                     {"at": lib.utc_now(), "sha": head(proj), **{k: sel[k] for k in
+                      ("base", "head", "all", "total_specs", "adapter_hash", "unmapped")},
+                      "selected": sorted(sel["selected"])})
+
+
+# --------------------------------------------------------------------------- CI
+
+def failed_tests(report: dict, fmt: str) -> tuple[set[str], set[str]]:
+    """(failed test files, flaky test files) from a CI test report."""
+    failed, flaky = set(), set()
+    if fmt == "playwright-json":
+        def walk(suite: dict, file: str | None) -> None:
+            file = suite.get("file") or file
+            for sp in suite.get("specs", []):
+                f = (sp.get("file") or file or "").replace("\\", "/")
+                for t in sp.get("tests", []):
+                    st = t.get("status")
+                    if st == "unexpected":
+                        failed.add(f)
+                    elif st == "flaky":
+                        flaky.add(f)
+            for s in suite.get("suites", []):
+                walk(s, file)
+        for s in report.get("suites", []):
+            walk(s, None)
+    elif fmt == "failed-list":
+        failed = {x.strip() for x in report.get("failed", []) if x.strip()}
+        flaky = {x.strip() for x in report.get("flaky", []) if x.strip()}
+    return failed, flaky
+
+
+def spec_path(proj: Path, cfg: dict, f: str) -> str:
+    """A report's test file path as a project-relative test path (reports often drop the test folder)."""
+    specs = all_specs(proj, cfg)
+    if f in specs:
+        return f
+    ends = [s for s in specs if s.endswith("/" + f) or s.endswith(f)]
+    return ends[0] if len(ends) == 1 else f
+
+
+def gh_ci(proj: Path, ci: dict, sha: str) -> dict:
+    """{state: pending|missing|broken|done, conclusion, run_id, url, report?} for the CI run of sha on GitHub."""
+    wf = ci.get("workflow")
+    args = ["gh", "run", "list", "--commit", sha, "--json", "databaseId,status,conclusion,url,event,workflowName"]
+    if wf:
+        args += ["--workflow", wf]
+    p = subprocess.run(args, cwd=str(proj), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if p.returncode != 0:
+        return {"state": "missing", "why": (p.stderr or p.stdout).strip()[-300:]}
+    runs = json.loads(p.stdout or "[]")
+    ev = ci.get("event")
+    runs = [r for r in runs if not ev or r.get("event") == ev]
+    if not runs:
+        return {"state": "missing", "why": f"no CI run for {sha[:12]}"}
+    r = runs[0]
+    out = {"run_id": r["databaseId"], "url": r.get("url"), "conclusion": r.get("conclusion")}
+    if r.get("status") != "completed":
+        return {**out, "state": "pending"}
+    tmp = Path(tempfile.mkdtemp(prefix="aeom-ci-"))
+    d = subprocess.run(["gh", "run", "download", str(r["databaseId"]), "-n", ci["artifact"], "-D", str(tmp)],
+                       cwd=str(proj), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    rep = next(iter(tmp.rglob(Path(ci["report"]).name)), None) if d.returncode == 0 else None
+    if rep is None:
+        return {**out, "state": "broken",
+                "why": f"CI run {r['databaseId']} ended {r.get('conclusion')} with no '{ci['report']}' in "
+                       f"artifact '{ci['artifact']}' (a workflow that never ran its tests?)"}
+    return {**out, "state": "done", "report": json.loads(rep.read_text(encoding="utf-8", errors="replace"))}
+
+
+def cmd_ci(proj: Path, ci: dict, sha: str) -> dict:
+    """CI systems other than GitHub: ci.status_cmd (with {sha}) prints JSON
+    {"state": "pending|missing|done", "conclusion": "success|failure", "url": "...", "report_file": "..."}."""
+    p = subprocess.run(ci["status_cmd"].replace("{sha}", sha), shell=True, cwd=str(proj), capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=300)
+    if p.returncode != 0:
+        return {"state": "missing", "why": (p.stderr or p.stdout).strip()[-300:]}
+    res = json.loads(p.stdout)
+    if res.get("state") == "done":
+        rf = res.get("report_file")
+        if not rf or not (proj / rf).exists():
+            return {**res, "state": "broken", "why": f"CI finished {res.get('conclusion')} with no test report"}
+        res["report"] = lib.load_json(proj / rf)
+    return res
+
+
+def ci_result(proj: Path, cfg: dict, sha: str) -> dict:
+    ci = cfg.get("ci") or {}
+    if ci.get("provider") == "command":
+        return cmd_ci(proj, ci, sha)
+    if ci.get("provider", "github") == "github" and ci.get("artifact"):
+        return gh_ci(proj, ci, sha)
+    return {"state": "missing", "why": "impact.json#ci is not configured"}
+
+
+def ci_state(proj: Path) -> dict:
+    p = idir(proj) / "ci_state.json"
+    return lib.load_json(p) if p.exists() else {}
+
+
+def misses(proj: Path) -> dict[str, dict]:
+    """{id: folded state} from the append-only misses log."""
+    out: dict[str, dict] = {}
+    for e in lib.read_jsonl(idir(proj) / "misses.jsonl"):
+        m = out.setdefault(e["id"], {"id": e["id"]})
+        m.update({k: v for k, v in e.items() if k not in ("event",)})
+        m["status"] = {"open": "open", "triage": "triaged", "closed": "closed"}.get(e["event"], m.get("status"))
+    return out
+
+
+def open_problems(proj: Path) -> list[str]:
+    """What turns every gate stage red: open or untriaged misses, and a CI that runs no tests."""
+    if not (proj / ".aeom" / CONFIG).exists():
+        return []
+    probs = []
+    for m in misses(proj).values():
+        if m.get("status") != "closed":
+            what = ("untriaged" if m["status"] == "open" else f"cause {m.get('cause')}, fix not verified")
+            probs.append(f"impact miss {m['id']} ({what}): {m['spec']} failed in CI at {m['sha'][:12]} but the "
+                         f"selection did not pick it — impact.py triage / verify-fix")
+    st = ci_state(proj)
+    if st.get("broken"):
+        probs.append(f"CI ran no tests at {st['broken']['sha'][:12]}: {st['broken']['why']} — fix CI, then "
+                     f"impact.py ci-check")
+    return probs
+
+
+def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, conclusion: str | None) -> dict:
+    sha = sha or head(proj)
+    ci = cfg.get("ci") or {}
+    st = ci_state(proj)
+    if report_file:
+        res = {"state": "done", "conclusion": conclusion or "failure", "run_id": "file", "url": report_file,
+               "report": lib.load_json(Path(report_file))}
+    elif ci.get("provider") == "command" or ci.get("artifact"):
+        res = ci_result(proj, cfg, sha)
+    else:
+        lib.die("impact.json#ci needs provider github (artifact, report) or command (status_cmd), or --report FILE")
+    out = {"sha": sha, "state": res["state"], "run": res.get("url"), "misses": [], "caught": [], "flaky": []}
+    if res["state"] in ("pending", "missing"):
+        out["why"] = res.get("why", "CI has not finished")
+        return out
+    if res["state"] == "broken":
+        st["broken"] = {"sha": sha, "why": res["why"], "at": lib.utc_now()}
+        lib.write_json_atomic(idir(proj) / "ci_state.json", st)
+        out["why"] = res["why"]
+        return out
+    st.pop("broken", None)
+    failed, flaky = failed_tests(res["report"], ci.get("format", "playwright-json"))
+    failed = {spec_path(proj, cfg, f) for f in failed}
+    out["flaky"] = sorted(spec_path(proj, cfg, f) for f in flaky)
+    base = st.get("last_green") or default_base(proj)
+    if failed:
+        sel = select(proj, cfg, base, sha)
+        known = {(m["sha"], m["spec"]) for m in misses(proj).values()}
+        n = len(misses(proj))
+        for f in sorted(failed):
+            if f in sel["selected"]:
+                out["caught"].append(f)
+            elif (sha, f) not in known:
+                n += 1
+                mid = f"M-{n:03d}"
+                snap = idir(proj) / "adapters" / f"{sel['adapter_hash'][:16]}.json"
+                snap.parent.mkdir(parents=True, exist_ok=True)
+                if not snap.exists():
+                    lib.write_json_atomic(snap, cfg)
+                lib.append_jsonl(idir(proj) / "misses.jsonl",
+                                 {"id": mid, "event": "open", "at": lib.utc_now(), "sha": sha, "base": base,
+                                  "spec": f, "run": res.get("url"), "changed": sel["changed"],
+                                  "adapter": snap.name})
+                out["misses"].append({"id": mid, "spec": f})
+    if res.get("conclusion") == "success" and not failed:
+        st["last_green"] = sha
+    st["last_checked"] = sha
+    lib.write_json_atomic(idir(proj) / "ci_state.json", st)
+    return out
+
+
+# --------------------------------------------------------------------------- triage and verify-fix
+
+def triage(proj: Path, mid: str, cause: str, evidence: str, fix_commit: str | None, actor: str) -> str:
+    m = misses(proj).get(mid)
+    if not m:
+        lib.die(f"no miss {mid}")
+    if m["status"] == "closed":
+        lib.die(f"{mid} is already closed")
+    if not evidence.strip():
+        lib.die("--evidence is required: say what shows the cause (a run, a re-run, a commit)")
+    if cause in ("spec_interference", "environment"):
+        if not fix_commit or git(proj, "cat-file", "-e", f"{fix_commit}^{{commit}}") is None:
+            lib.die(f"cause {cause} needs --fix-commit: the commit that fixes the tests or CI")
+    rec = {"id": mid, "event": "triage", "at": lib.utc_now(), "cause": cause, "evidence": evidence,
+           "actor": actor}
+    if fix_commit:
+        rec["fix_commit"] = fix_commit
+    lib.append_jsonl(idir(proj) / "misses.jsonl", rec)
+    if cause == "missing_link":
+        return f"{mid} triaged missing_link: change the adapter (.aeom/impact.json), then verify-fix --id {mid}"
+    lib.append_jsonl(idir(proj) / "misses.jsonl", {"id": mid, "event": "closed", "at": lib.utc_now(),
+                                                   "cause": cause, "actor": actor})
+    if cause == "flaky":
+        lib.append_jsonl(lib.evidence_dir(proj) / "flaky_log.jsonl",
+                         {"ts": lib.utc_now(), "stage": "ci", "group": "e2e", "name": m["spec"],
+                          "evidence": evidence})
+        return f"{mid} closed as flaky; record a defect for it (defects.py add) — the adapter is unchanged"
+    return f"{mid} closed as {cause} (fixed in {fix_commit[:12]}); the adapter is unchanged"
+
+
+def _rule_map(cfg: dict) -> dict[str, str]:
+    return {r["id"]: lib.canonical_hash(r) for r in cfg.get("rules", [])}
+
+
+def replay_commits(proj: Path, n: int) -> list[str]:
+    out = git(proj, "rev-list", "--first-parent", f"--max-count={n}", "HEAD") or ""
+    return [c for c in out.split() if git(proj, "rev-parse", "--verify", "--quiet", f"{c}^") is not None]
+
+
+def verify_fix(proj: Path, cfg: dict, mid: str, actor: str) -> dict:
+    m = misses(proj).get(mid)
+    if not m:
+        lib.die(f"no miss {mid}")
+    if m.get("status") != "triaged" or m.get("cause") != "missing_link":
+        lib.die(f"{mid} must be triaged as missing_link first (status {m.get('status')}, cause {m.get('cause')})")
+    old = lib.load_json(idir(proj) / "adapters" / m["adapter"])
+    rep = {"id": mid, "spec": m["spec"], "problems": [], "notes": [
+        "replays read the import graph of the current tree for every commit (an approximation)"]}
+    for k in STRUCTURAL:
+        if lib.canonical_hash(old.get(k)) != lib.canonical_hash(cfg.get(k)):
+            rep["problems"].append(f"'{k}' changed: a fix may only add or refine rules (or the graph), never "
+                                   f"widen, hide or relax the guards — that needs the owner, outside a fix")
+    o, n = _rule_map(old), _rule_map(cfg)
+    changed_rules = sorted(r for r in n if o.get(r) != n[r])
+    graph_changed = lib.canonical_hash(old.get("graph")) != lib.canonical_hash(cfg.get("graph"))
+    if not changed_rules and not graph_changed:
+        rep["problems"].append("the adapter has no new or changed rule and the same graph: nothing was fixed")
+    stem = Path(m["spec"]).name.split(".")[0]
+    for r in cfg.get("rules", []):
+        if r["id"] in changed_rules:
+            blob = json.dumps(r)
+            if m["spec"] in blob or (len(stem) > 3 and stem in blob):
+                rep["problems"].append(f"rule {r['id']} names the failed test ({m['spec']}): a rule must describe "
+                                       f"the kind of link, not the test that was missed")
+    rev = load_graph(proj, cfg)
+    fixed_reasons = set(changed_rules) | ({"graph"} if graph_changed else set())
+    sel = select(proj, cfg, m["base"], m["sha"], rev=rev, graph_loaded=True)
+    why = [r["rule"] for r in sel["selected"].get(m["spec"], [])]
+    if not set(why) & fixed_reasons:
+        rep["problems"].append(f"re-selecting {m['sha'][:12]} does not pick {m['spec']} through the change "
+                               f"(reasons now: {why or 'none'})")
+    rep["miss_replay"] = {"picked": m["spec"] in sel["selected"], "reasons": why}
+
+    g = guards(cfg)
+    commits = replay_commits(proj, int(g["replay_commits"]))
+    fires = {r: 0 for r in changed_rules}
+    share = {r: [] for r in changed_rules}
+    others = 0                           # replayed commits other than the miss commit, where the rule must fire
+    old_rev = load_graph(proj, old) if graph_changed else rev
+    for c in commits:
+        new_sel = select(proj, cfg, f"{c}^", c, rev=rev, graph_loaded=True)
+        old_sel = select(proj, old, f"{c}^", c, rev=old_rev, graph_loaded=True)
+        if new_sel["fallback"]:          # an unknown change picks everything anyway: says nothing about a rule
+            continue
+        is_miss = c == m["sha"]
+        others += 0 if is_miss else 1
+        added = set(new_sel["selected"]) - set(old_sel["selected"])
+        for r in changed_rules:
+            by_r = {s for s, rs in new_sel["selected"].items() if any(x["rule"] == r for x in rs)}
+            if by_r:
+                fires[r] += 0 if is_miss else 1
+                share[r].append(len(by_r) / max(1, new_sel["total_specs"]))
+        rep.setdefault("replayed", []).append({"commit": c[:12], "added": sorted(added)})
+    for r in changed_rules:
+        avg = sum(share[r]) / len(share[r]) if share[r] else 0.0
+        cshare = fires[r] / max(1, others)
+        rep.setdefault("rules", {})[r] = {"fires_share": round(cshare, 3), "avg_spec_share": round(avg, 3),
+                                          "commits": others}
+        if avg > g["max_rule_spec_share"]:
+            rep["problems"].append(f"rule {r} picks {avg:.0%} of the tests when it fires (guard "
+                                   f"{g['max_rule_spec_share']:.0%}): too broad to be one link")
+        if others >= g["min_replay_commits"] and cshare > g["max_rule_commit_share"]:
+            rep["problems"].append(f"rule {r} fires on {cshare:.0%} of the last {others} other commits (guard "
+                                   f"{g['max_rule_commit_share']:.0%}): it does not tell changes apart")
+        elif others < g["min_replay_commits"]:
+            rep["notes"].append(f"rule {r}: only {others} other commits to replay (guard needs "
+                                f"{g['min_replay_commits']}); the commit-share guard was not applied")
+
+    cases = replays(proj)
+    for case in cases:
+        s = select(proj, cfg, case["base"], case["sha"], rev=rev, graph_loaded=True)
+        if case["spec"] not in s["selected"]:
+            rep["problems"].append(f"replay case {case['id']} ({case['spec']} at {case['sha'][:12]}) is no longer "
+                                   f"picked")
+    rep["ok"] = not rep["problems"]
+    if rep["ok"]:
+        cases.append({"id": mid, "sha": m["sha"], "base": m["base"], "spec": m["spec"], "rules": sorted(fixed_reasons)})
+        lib.write_json_atomic(idir(proj) / "replays.json", {"cases": cases})
+        lib.append_jsonl(idir(proj) / "misses.jsonl", {"id": mid, "event": "closed", "at": lib.utc_now(),
+                                                       "cause": "missing_link", "actor": actor,
+                                                       "rules": sorted(fixed_reasons),
+                                                       "adapter_hash": lib.canonical_hash(cfg)})
+    lib.append_jsonl(idir(proj) / "verify_log.jsonl", {"at": lib.utc_now(), "actor": actor,
+                                                       **{k: v for k, v in rep.items() if k != "replayed"}})
+    return rep
+
+
+def replays(proj: Path) -> list[dict]:
+    p = idir(proj) / "replays.json"
+    return lib.load_json(p).get("cases", []) if p.exists() else []
+
+
+# --------------------------------------------------------------------------- CLI
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("cmd", choices=["select", "ci-check", "triage", "verify-fix", "status"])
+    ap.add_argument("--project", required=True)
+    ap.add_argument("--base")
+    ap.add_argument("--sha")
+    ap.add_argument("--report")
+    ap.add_argument("--conclusion", choices=["success", "failure"])
+    ap.add_argument("--id")
+    ap.add_argument("--cause", choices=CAUSES)
+    ap.add_argument("--evidence", default="")
+    ap.add_argument("--fix-commit")
+    ap.add_argument("--actor", default="agent")
+    ap.add_argument("--format", choices=["list", "args"], default="list")
+    ap.add_argument("--no-record", action="store_true")
+    ap.add_argument("--json", dest="as_json", action="store_true")
+    a = ap.parse_args()
+    proj = Path(a.project).resolve()
+    cfg = load_cfg(proj)
+    if cfg is None:
+        lib.die(f"{proj} has no .aeom/{CONFIG}: no test selection is configured (every test runs)")
+
+    if a.cmd == "select":
+        sel = select(proj, cfg, a.base or default_base(proj))
+        if not a.no_record:
+            record(proj, sel)
+        if a.as_json:
+            print(json.dumps(sel, indent=2))
+        elif a.format == "args":
+            print("" if sel["all"] else " ".join(sel["selected"]))
+        else:
+            print(f"{len(sel['selected'])}/{sel['total_specs']} tests picked (base {sel['base']})"
+                  + (" — ALL: " + ", ".join(sel["unmapped"][:5]) if sel["unmapped"] else ""))
+            for s, rs in sel["selected"].items():
+                print(f"  {s}  <- " + "; ".join(f"{r['rule']}: {r['trigger']}" for r in rs[:3]))
+        return 0
+    if a.cmd == "ci-check":
+        out = ci_check(proj, cfg, a.sha, a.report, a.conclusion)
+        print(json.dumps(out, indent=2) if a.as_json else
+              f"CI {out['state']} at {out['sha'][:12]}: {len(out['misses'])} miss(es) "
+              + ", ".join(f"{m['id']} {m['spec']}" for m in out["misses"])
+              + (f"; caught {len(out['caught'])}" if out["caught"] else "")
+              + (f" — {out['why']}" if out.get("why") else ""))
+        return 1 if out["misses"] or out["state"] == "broken" else (2 if out["state"] != "done" else 0)
+    if a.cmd == "triage":
+        if not (a.id and a.cause):
+            lib.die("triage needs --id and --cause")
+        print(triage(proj, a.id, a.cause, a.evidence, a.fix_commit, a.actor))
+        return 0
+    if a.cmd == "verify-fix":
+        if not a.id:
+            lib.die("verify-fix needs --id")
+        rep = verify_fix(proj, cfg, a.id, a.actor)
+        if a.as_json:
+            print(json.dumps(rep, indent=2))
+        else:
+            print(f"{a.id}: {'ACCEPTED' if rep['ok'] else 'REJECTED'}")
+            for p in rep["problems"]:
+                print(f"  PROBLEM  {p}")
+            for r, v in (rep.get("rules") or {}).items():
+                print(f"  rule {r}: fires on {v['fires_share']:.0%} of commits, picks {v['avg_spec_share']:.0%}")
+        return 0 if rep["ok"] else 1
+    probs = open_problems(proj)
+    st = {"misses": list(misses(proj).values()), "ci": ci_state(proj), "replay_cases": len(replays(proj)),
+          "problems": probs}
+    print(json.dumps(st, indent=2) if a.as_json else ("\n".join(probs) or "no open misses; CI state ok"))
+    return 1 if probs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

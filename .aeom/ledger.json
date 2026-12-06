@@ -340,6 +340,19 @@
         "Owner sign-off 2026-12-05: 'I approve and freeze the proposal.'"
       ],
       "rationale": "High tier; the named owner explicitly approved and asked for the freeze; no architecture review round was run, as with AIP-010"
+    },
+    {
+      "seq": 28,
+      "timestamp": "2026-12-06T03:37:39+00:00",
+      "artifact_id": "AIP-aeom-core-012",
+      "artifact_version": "0.1.0",
+      "from_state": "draft",
+      "to_state": "review",
+      "trigger": "submit_for_review",
+      "authority": "harness_auto_on_guards_green",
+      "actor": "Harness",
+      "evidence_links": [],
+      "rationale": "sections present; findings tagged E1/E2/A; 2 open questions each owned by the owner with a resolution path"
     }
   ]
 }
