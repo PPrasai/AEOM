@@ -46,6 +46,7 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 
 - **Knowledge Manager duties** (AIP-aeom-core-011, `playbooks/knowledge.md`): curate open proposals at the end of each phase (`knowledge.py proposals`, `curate`); monthly and at project close run `knowledge.py expire-check` and `knowledge.py report` for the owner.
 - **At each slice close:** `findings.py forward --slice <n>` and fix the same error classes in the slices not built yet.
+- **The owner board** (`playbooks/owner_board.md`, `board.py where`): at every step boundary, read its inbox of the owner's instructions (`db_query interventions`), act on each and answer it on the page (`board.py ack`), then publish the project's status (`board.py snapshot`). An instruction there is the owner's own message, within the same hard rules. Raise questions with `findings.py escalate … --default "<what you do meanwhile>"`.
 
 ## Planning gates, roles and change intake (AIP-aeom-core-011)
 
@@ -79,7 +80,7 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 - `implementation_complete` / `verification_passed` on a specification need green `build_gate.py` evidence from the project's `.aeom/evidence/`, run on the code the tree holds now (after any product edit, run the gate again; committing the same code is fine). Projects planned before AIP-007: run `retrofit_project.py` first.
 - **Test selection (AIP-aeom-core-012, projects with `.aeom/impact.json`):** run locally only the e2e tests the change can break (`impact.py select`, a check with `"select": "impact"`). CI runs everything once per push, and a `"ci": true` check takes CI's result at `--stage full` and later. After every push run `impact.py ci-check`. A test CI failed that selection missed turns every gate red until it is triaged (`impact.py triage`). A `missing_link` is fixed by describing the link as a rule that `impact.py verify-fix` accepts, never by widening (`playbooks/implement.md` §2b).
 - **Timing races** (`knowledge/recipes/ui-checks-playwright.md#settled`): a test waits for proof the app has settled (animations finished, the save's response, the stored value), never for a value that only looks stable. A sleep, a retry or a longer timeout is never the fix: `impact.py triage --cause env_timing` and `defects.py resolve` of a `test_race` refuse it. Before a PR, run `stability.py`: it repeats the e2e specs the branch can break, shared helpers included.
-- The harness self-tests are `python aeom/tests/test_build_loop.py`, `python aeom/tests/test_aip011.py`, `python aeom/tests/test_aip012.py` and `python aeom/tests/test_probation.py`; run all four after any change to `aeom/scripts/` or `aeom/hooks/`.
+- The harness self-tests are `python aeom/tests/test_build_loop.py`, `python aeom/tests/test_aip011.py`, `python aeom/tests/test_aip012.py`, `python aeom/tests/test_probation.py` and `python aeom/tests/test_board.py`; run all five after any change to `aeom/scripts/` or `aeom/hooks/`.
 - Every change to the harness adds an entry to `aeom/CHANGELOG.md` in the same pull request: what a running build sees, what planning sees, what to do now. Running sessions learn of the change from that file.
 
 Scripts require: `pip install pyyaml jsonschema`.

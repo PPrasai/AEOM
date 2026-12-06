@@ -24,6 +24,7 @@ Each tool is deterministic: same inputs → same verdict, exit code 0/1, `--json
 | `context_pack.py build|ids --project <dir>` | AIP-011. Builds the minimum context for one capability or slice from the ids it names; lists rules stated in more than one artifact. |
 | `findings.py add|list|stats|forward|escalate|answer|correct --project <dir>` | AIP-011. The implementer's plan-correction log with root-cause classes, the forward pass at slice close, and owner escalations with their outcome. `answer` takes the owner from project.json; `correct` fixes the owner name on an answer already recorded (append-only). |
 | `defects.py add|resolve|list --project <dir>` | AIP-011. QA defect log: severity, reproduction, clause violated. An open blocker turns every gate stage red; a major blocks its capability. `--kind test_race` resolves only with a `--fix-commit` that adds no sleep, retry or longer timeout. |
+| `board.py snapshot|roadmap|ack|polled|due|where --project <dir>` | The owner board (`playbooks/owner_board.md`): builds the project's status document from its own state for the agent to write to the board page; keeps the roadmap and the trail of the owner's interventions in `.aeom/board/`; `due` says when the inbox was not read for 30 min (the Stop hook reminds). |
 | `stability.py --project <dir> -- <e2e command prefix>` | Repeats each e2e spec the branch can break: changed specs and specs that reach a changed file, via `impact.py` or relative imports; above `--max-specs` 15 it asks for `--specs` or `--all` (default 5x, `--retries=0`) with `AEOM_CPU_THROTTLE=4` for the CPU-throttle fixture, under the heavy lock; saves `.aeom/evidence/stability-*.json`. Run before a PR. |
 | `knowledge.py propose|curate|promote|contradict|pack|cite|expire-check|report|index|import-gotchas` | AIP-011. The Knowledge Manager's tool: curated entries with status, sample size, scope and re-check date; context packs; usage; expiry. |
 | `lane.py run|status --project <dir>` | AIP-011. Background gate on one commit in its own worktree. Off unless `build.json#lanes.enabled`. |
@@ -33,7 +34,7 @@ Each tool is deterministic: same inputs → same verdict, exit code 0/1, `--json
 
 ## Self-test
 
-`python aeom/tests/test_build_loop.py` (add `AEOM_TEST_NETWORK=1` for a real capture) builds a throwaway project and exercises every rule above through the real scripts and the real hook launcher. `python aeom/tests/test_aip011.py` does the same for the AIP-011 tools and gate-runner behaviour; `test_aip012.py` for test selection; `test_probation.py` for the 2026-12-06 probation fixes.
+`python aeom/tests/test_build_loop.py` (add `AEOM_TEST_NETWORK=1` for a real capture) builds a throwaway project and exercises every rule above through the real scripts and the real hook launcher. `python aeom/tests/test_aip011.py` does the same for the AIP-011 tools and gate-runner behaviour; `test_aip012.py` for test selection; `test_probation.py` for the 2026-12-06 probation fixes; `test_board.py` for the owner board.
 
 ## Planned
 

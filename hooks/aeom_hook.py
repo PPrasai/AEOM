@@ -48,6 +48,7 @@ from __future__ import annotations
 import datetime
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
@@ -521,11 +522,41 @@ def active_projects(event: dict) -> list[Path]:
     return [p for p in found if session(p)]
 
 
+def board_poll_due(proj: Path) -> str | None:
+    """A reminder when this workspace has an owner board and the project's inbox was not read lately (board.py)."""
+    env = os.environ.get("AEOM_BOARD_CONFIG")
+    cfg_p = Path(env) if env else AEOM.parent / ".aeom-board.json"
+    if not cfg_p.exists():
+        return None
+    if not env:                                # only the workspace's own projects report to its board
+        try:
+            proj.resolve().relative_to(AEOM.parent.resolve())
+        except ValueError:
+            return None
+    cfg = load_json(cfg_p)
+    lp = proj / ".aeom" / "board" / "last_poll"
+    try:
+        last = datetime.datetime.fromisoformat(lp.read_text(encoding="utf-8").strip())
+        mins = (datetime.datetime.now(datetime.timezone.utc) - last).total_seconds() / 60
+    except (OSError, ValueError):
+        mins = None
+    limit = float(cfg.get("poll_minutes", 30))
+    if mins is not None and mins < limit:
+        return None
+    return (f"AEOM: owner board for {proj.name}: the inbox was "
+            f"{'never read' if mins is None else f'last read {mins:.0f} min ago'}. Read the open interventions "
+            f"(db_query interventions, board {cfg.get('slug')}), act on them, then `board.py ack` or `board.py polled`, "
+            f"and publish `board.py snapshot` (playbooks/owner_board.md).")
+
+
 def stop(event: dict) -> None:
     notes: list[str] = []
     for proj in active_projects(event):
         if owned_elsewhere(proj, event):       # a planning session beside the build is not held to its gate
             continue
+        due = board_poll_due(proj)
+        if due:
+            notes.append(due)
         sp = proj / ".aeom" / "build_session.json"
         sess = load_json(sp)
         d = sess.get("delegated")
@@ -554,7 +585,8 @@ def stop(event: dict) -> None:
             return out({"decision": "block", "reason":
                         f"AEOM Stop gate ({stage}) is RED for {proj.name} — you may not finish with a broken "
                         f"build (attempt {sess['stop_blocks']}/{MAX_STOP_BLOCKS}). Fix it, or if the failure "
-                        f"reflects missing/wrong knowledge, log a Discovery and pause the capability.\n{txt[-3000:]}"})
+                        f"reflects missing/wrong knowledge, log a Discovery and pause the capability.\n{txt[-3000:]}"
+                        + ("\n" + "\n".join(notes) if notes else "")})
         ev = proj / ".aeom" / "evidence"
         ev.mkdir(parents=True, exist_ok=True)
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
