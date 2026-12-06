@@ -50,7 +50,7 @@ Nothing.
 ### What to do now
 
 Nothing. "After every push run `impact.py ci-check`" still holds. Running it later, after local commits, is now
-safe too. Self-tests: `test_aip012.py` has 3 new checks (34).
+safe too. Self-tests: `test_aip012.py` has 4 new checks (34).
 
 ---
 
