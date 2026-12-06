@@ -560,7 +560,7 @@
       "stop_stage": "default fast",
       "post_edit_checks": "default fast (all fast checks)",
       "lanes.enabled": "default false",
-      "parallel_sprints": "default false",
+      "parallel_sprints": "default false. With it: worktrees.{max,dir,init,teardown,env} (worktree.py) and heavy.{groups,patterns,wait_max_s} (heavy.py)",
       "per check": "parallel, inputs, cache, retry, capability_cmd are opt-in"
     },
     "per_project_pin": "project.json#aeom_rules: the planning gates (scope sign-off, coverage per cell/invariant/scenario, toolchain proof, cold read, locked specs) apply at 11 and above. A project planned earlier is not held to them until it raises the pin.",

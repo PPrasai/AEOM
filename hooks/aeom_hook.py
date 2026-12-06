@@ -75,7 +75,11 @@ HARNESS_SCRIPTS = re.compile(r"(check_transition|init_project|init_aeom_ledger|a
 HARNESS_FILES = {"acceptance_log.jsonl", "build_session.json", OWNER_FILE, "check_timings.jsonl", "flaky_log.jsonl",
                  "sessions.jsonl", "defects.jsonl", "findings.jsonl", "escalations.jsonl", "scope_signoff.json",
                  # AIP-aeom-core-012: the CI loop's state (impact.py writes it; .aeom/impact/adapters/ too)
-                 "misses.jsonl", "ci_state.json", "replays.json", "selections.jsonl", "verify_log.jsonl"}
+                 "misses.jsonl", "ci_state.json", "replays.json", "selections.jsonl", "verify_log.jsonl",
+                 # parallel implementers: the worktree registry and each worktree's marker (worktree.py)
+                 "worktrees.json"}
+WORKTREE_MARKER = ".aeom-worktree.json"
+HEAVY_WRAPPED = re.compile(r"heavy\.py[\"']?\s+run\b")   # heavy.py run -- <cmd>: waits its turn
 # build bindings: frozen for the length of a build session
 BINDINGS = (".aeom/build.json", ".aeom/external_deps.json", ".aeom/impact.json")
 HARNESS_PREFIXES = ("gate-", "lane-", "toolchain-proof-", "cold-read-")
@@ -126,6 +130,43 @@ def find_project(p: Path) -> Path | None:
     for parent in [p] + list(p.parents):
         if (parent / ".aeom" / "project.json").exists():
             return parent
+    return None
+
+
+def worktree_of(p: Path) -> tuple[dict, Path] | None:
+    """(marker, worktree root) when p lies in a sprint worktree (worktree.py open). A worktree has no .aeom/ of its
+    own; its marker names the project whose rules apply there."""
+    p = p.resolve()
+    for parent in [p] + list(p.parents):
+        m = parent / WORKTREE_MARKER
+        if m.is_file():
+            try:
+                return json.loads(m.read_text(encoding="utf-8")), parent
+            except Exception:
+                return None
+    return None
+
+
+def locate(p: Path) -> tuple[Path | None, Path | None, dict | None]:
+    """(project, root that paths are relative to, worktree marker or None)."""
+    wt = worktree_of(p)
+    if wt:
+        marker, root = wt
+        proj = Path(marker.get("project") or "")
+        return (proj if (proj / ".aeom" / "project.json").exists() else None), root, marker
+    proj = find_project(p)
+    return proj, proj, None
+
+
+def owned_by_other(proj: Path, marker: dict, rel: str) -> str | None:
+    """The other open sprint that owns rel (worktree.py --owns), if any."""
+    try:
+        reg = load_json(proj / ".aeom" / "worktrees.json").get("open", {})
+    except Exception:
+        return None
+    for sprint, w in reg.items():
+        if sprint != marker.get("sprint") and w.get("owns") and matches(rel, w["owns"]):
+            return sprint
     return None
 
 
@@ -221,6 +262,8 @@ def pre(event: dict) -> None:
     if name == "ledger.json" and ".aeom" in parts:
         return deny("ledger.json is written only by check_transition.py / init tooling. "
                     "Move state with `python aeom/scripts/check_transition.py --artifact … --trigger …`.")
+    if name == WORKTREE_MARKER:
+        return deny(f"{name} is written only by worktree.py (it tells the hooks which project's rules apply).")
     # 5. harness-written evidence
     if ".aeom" in parts and (name in HARNESS_FILES or is_adapter_snapshot(parts)
                              or (name.startswith(HARNESS_PREFIXES) and name.endswith(".json"))):
@@ -264,9 +307,14 @@ def pre(event: dict) -> None:
     if rel_to(path, AEOM) is not None and active_projects(event):
         return deny("an implementation session is active: the AEOM methodology (aeom/) is not edited "
                     "mid-build. Log a Discovery; methodology changes go through an AIP in a planning session.")
-    proj = find_project(path if existing else path.parent)
+    proj, root, marker = locate(path if existing else path.parent)
     if proj and session(proj):
-        rel = rel_to(path, proj) or ""
+        rel = rel_to(path, root) or ""
+        if marker:
+            other = owned_by_other(proj, marker, rel)
+            if other:
+                return deny(f"{rel} belongs to sprint {other} (worktree.py --owns). Ask the orchestrator: it "
+                            f"sequences the change or moves the file to this sprint.")
         if rel in BINDINGS:
             return deny(f"{rel} is the frozen build binding; changing gates or external contracts mid-build "
                         f"needs a Discovery and a governed change, not an edit.")
@@ -303,6 +351,18 @@ def shell_writes_protected(event: dict, cmd: str) -> str | None:
             if len(lit) >= 4 and lit in norm:
                 return (f"an implementation session is active: this command appears to write under the locked path "
                         f"{pat} (build.json#locked_paths)")
+    return None
+
+
+def heavy_unwrapped(event: dict, cmd: str) -> str | None:
+    """A heavy command (build.json#heavy.patterns) not run through heavy.py, while the project's build is active:
+    two at once run the machine out of memory."""
+    for proj in active_projects(event):
+        pats = (build_cfg(proj).get("heavy") or {}).get("patterns") or []
+        hit = next((p for p in pats if p and p in cmd), None)
+        if hit and not HEAVY_WRAPPED.search(cmd):
+            return (f"`{hit}` is a heavy run (build.json#heavy.patterns): one at a time on this machine. Run it as "
+                    f"`python <aeom>/scripts/heavy.py run --label <what> -- <command>`; it waits its turn.")
     return None
 
 
@@ -376,7 +436,7 @@ def pre_bash(event: dict) -> None:
         bind_owner(event, cmd)
     if cmd and "commit" in cmd and commit_skips_hooks(cmd):
         cwd = Path(event.get("cwd") or ".")
-        here = find_project(cwd)
+        here = locate(cwd)[0]
         norm = cmd.replace("\\", "/").lower()
         for proj in active_projects(event):
             if (here is not None and here.resolve() == proj.resolve()) or proj.name.lower() in norm:
@@ -384,6 +444,9 @@ def pre_bash(event: dict) -> None:
                             f"skips the pre-commit checks. Commit without it and fix what the hook reports.")
     if not cmd or HARNESS_SCRIPTS.search(cmd):
         return
+    heavy = heavy_unwrapped(event, cmd)
+    if heavy:
+        return deny(heavy)
     why = shell_writes_protected(event, cmd)
     if why:
         return deny(why + " (best-effort match; rephrase if this is a read).")
@@ -418,20 +481,21 @@ def post(event: dict) -> None:
                 return out({"decision": "block",
                             "reason": f"AEOM: front-matter lint failed for {aid} — fix before continuing:\n{txt[-2000:]}"})
         return
-    proj = find_project(path)
+    proj, root, marker = locate(path)
     if not proj or not session(proj) or owned_elsewhere(proj, event):
         return
     cfg = build_cfg(proj)
     mode = cfg.get("post_edit_checks", "fast")
     if mode == "none" or (isinstance(mode, list) and not mode):
         return
-    rel = rel_to(path, proj) or ""
+    rel = rel_to(path, root) or ""
     globs = cfg.get("fast_check_globs") or ["src/**", "apps/**", "packages/**"]
     if not matches(rel, globs):
         return
     only = ["--checks", ",".join(str(x) for x in mode)] if isinstance(mode, list) else []
+    wt = ["--worktree", str(root)] if marker else []          # a sprint worktree checks its own tree
     code, txt = run_script([str(SCRIPTS / "build_gate.py"), "--project", str(proj),
-                            "--stage", "fast", "--no-save", "--source", "post-edit", *only], 300)
+                            "--stage", "fast", "--no-save", "--source", "post-edit", *only, *wt], 300)
     if code != 0:
         out({"decision": "block",
              "reason": f"AEOM fast checks are RED after editing {rel}. Fix now, before the next edit:\n{txt[-3000:]}"})
@@ -442,7 +506,7 @@ def post(event: dict) -> None:
 def active_projects(event: dict) -> list[Path]:
     cwd = Path(event.get("cwd") or ".")
     found = []
-    p = find_project(cwd)
+    p = locate(cwd)[0]
     if p:
         found.append(p)
     else:

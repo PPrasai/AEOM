@@ -189,38 +189,41 @@ def ci_base(proj: Path, st: dict, sha: str) -> tuple[str | None, str]:
     return None, "no earlier commit to compare with"
 
 
-def default_base(proj: Path) -> str:
+def default_base(proj: Path, at: Path | None = None) -> str:
     """Where local selection starts: the newest commit CI has reported on (the last green run, else the last
     finished run) that HEAD contains, so the range holds every change CI has not judged yet. Before CI has reported
     on any commit in HEAD's history: where HEAD left the remote's default branch, else the upstream, else HEAD.
     (The upstream alone is wrong after a push: it is HEAD itself, the range is empty and nothing is picked while CI
     has not finished.)"""
-    head = _rev(proj, "HEAD")
+    g = at or proj                     # a sprint worktree: its HEAD, the project's CI state (one repository)
+    head = _rev(g, "HEAD")
     if head:
         st = ci_state(proj)
         for key in ("last_green", "last_checked"):
-            c = _rev(proj, str(st.get(key) or ""))
-            if c and (c == head or is_ancestor(proj, c, head)):
+            c = _rev(g, str(st.get(key) or ""))
+            if c and (c == head or is_ancestor(g, c, head)):
                 return c
-        db = default_branch(proj)
+        db = default_branch(g)
         if db:
-            mb = git(proj, "merge-base", db, head)
+            mb = git(g, "merge-base", db, head)
             if mb and mb.strip():
                 return mb.strip()
-    up = git(proj, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    up = git(g, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
     return up.strip() if up and up.strip() else "HEAD"
 
 
-def local_select(proj: Path, cfg: dict, base: str | None = None) -> dict:
+def local_select(proj: Path, cfg: dict, base: str | None = None, at: Path | None = None) -> dict:
     """Selection for a local run. With the default base, the tests CI failed at that base are picked too: a range
-    that starts at a red CI commit must not leave its failures unrun."""
+    that starts at a red CI commit must not leave its failures unrun. at: the project folder inside a sprint
+    worktree, whose tree is selected over (the CI state stays the project's)."""
     explicit = base is not None
-    base = base or default_base(proj)
-    sel = select(proj, cfg, base)
+    base = base or default_base(proj, at)
+    g = at or proj
+    sel = select(g, cfg, base)
     st = ci_state(proj)
-    if not explicit and st.get("last_checked") and _rev(proj, base) == _rev(proj, st["last_checked"]):
+    if not explicit and st.get("last_checked") and _rev(g, base) == _rev(g, st["last_checked"]):
         for s in st.get("failed", []):
-            if s in set(all_specs(proj, cfg)):
+            if s in set(all_specs(g, cfg)):
                 sel["selected"].setdefault(s, []).append({"rule": "ci_failed", "trigger": base,
                                                           "via": "failed in CI at the base"})
         sel["selected"] = {s: sel["selected"][s] for s in sorted(sel["selected"])}
@@ -665,6 +668,8 @@ def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, co
         out["uncompared"] = sorted(failed)      # nothing to compare with: neither caught nor a miss
     elif failed:
         sel = select(proj, cfg, base, sha)
+        lock = lib.file_lock(idir(proj) / "misses.jsonl")      # two ci-checks at once: one id per miss
+        lock.__enter__()
         known = {(m["sha"], m["spec"]) for m in misses(proj).values()}
         n = len(misses(proj))
         for f in sorted(failed):
@@ -683,6 +688,7 @@ def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, co
                                   "spec": f, "run": res.get("url"), "changed": sel["changed"],
                                   "adapter": snap.name})
                 out["misses"].append({"id": mid, "spec": f})
+        lock.__exit__(None, None, None)
     out["ci_failed"] = bool(failed) or res.get("conclusion") != "success"
     lg = st.get("last_green")
     if not out["ci_failed"] and (not lg or not _rev(proj, lg) or is_ancestor(proj, lg, sha)):

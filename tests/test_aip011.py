@@ -542,8 +542,175 @@ def knowledge_and_tools(ws: Path) -> None:
           s1.stdout + s1.stderr + s2.stdout + s2.stderr)
 
 
+def parallel(ws: Path) -> None:
+    """Parallel implementers (2026-12-06): id locks, the machine's heavy-run lock, sprint worktrees and their hooks."""
+    import time
+    sys.path.insert(0, str(S))
+    import aeom_lib as lib
+    proj = t.make_project(ws)
+    a = proj / ".aeom"
+    P = ["--project", str(proj)]
+
+    # ids: eight agents add a finding at the same moment
+    procs = [subprocess.Popen([PY, str(S / "findings.py"), "add", *P, "--slice", "1", "--where", f"f{i}.ts",
+                               "--finding", "x", "--decision", "y", "--root-cause", "toolchain", "--actor", f"a{i}"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) for i in range(8)]
+    for pr in procs:
+        pr.communicate()
+    ids = [json.loads(ln)["id"] for ln in (a / "findings.jsonl").read_text().splitlines() if ln.strip()]
+    check("eight findings added at once get eight different ids", len(ids) == 8 and len(set(ids)) == 8, str(ids))
+    dead = subprocess.Popen([PY, "-c", "print(1)"], stdout=subprocess.DEVNULL)
+    dead.wait()
+    check("pid_alive: this process yes, a finished one no (and never signals it)",
+          lib.pid_alive(os.getpid()) and not lib.pid_alive(dead.pid))
+    (proj / "ev.txt").write_text("e")
+    stale = a / "defects.jsonl.lock"
+    stale.write_text(str(dead.pid))
+    r = run(str(S / "defects.py"), "add", *P, "--severity", "minor", "--title", "t", "--clause", "c",
+            "--repro", "r", "--evidence", "ev.txt", "--actor", "qa")
+    check("a lock left by a process that is gone is taken over", r.returncode == 0 and not stale.exists(),
+          r.stdout + r.stderr)
+
+    # the heavy-run lock: one at a time, across processes
+    locks = ws / "locks"
+    env = {**os.environ, "AEOM_LOCK_DIR": str(locks)}
+    env.pop("AEOM_HEAVY_HELD", None)
+    log = ws / "heavy.log"
+    body = (f"import time; open(r'{log}','a').write('s %f\\n' % time.time()); time.sleep(1.5); "
+            f"open(r'{log}','a').write('e %f\\n' % time.time())")
+    hv = [subprocess.Popen([PY, str(S / "heavy.py"), "run", "--label", f"h{i}", "--", PY, "-c", body], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) for i in range(2)]
+    codes = [h.wait(60) for h in hv]
+    ev = [(ln.split()[0], float(ln.split()[1])) for ln in log.read_text().splitlines()]
+    ev.sort(key=lambda x: x[1])
+    check("two heavy runs at once run one after the other", codes == [0, 0] and [k for k, _ in ev] == ["s", "e", "s", "e"],
+          f"{codes} {ev}")
+    (locks / "heavy.json").write_text(json.dumps({"pid": dead.pid, "label": "gone", "project": "x"}))
+    r = subprocess.run([PY, str(S / "heavy.py"), "run", "--wait-max", "10", "--", PY, "-c", "print('ran')"], env=env,
+                       capture_output=True, text=True)
+    check("a heavy lock whose holder is gone is taken over", r.returncode == 0 and "ran" in r.stdout, r.stdout + r.stderr)
+    r = subprocess.run([PY, str(S / "heavy.py"), "run", "--wait-max", "5", "--", PY, str(S / "heavy.py"), "run",
+                        "--wait-max", "5", "--", PY, "-c", "print('inner')"], env=env, capture_output=True, text=True)
+    check("a heavy run inside a heavy run does not wait for itself", r.returncode == 0 and "inner" in r.stdout,
+          r.stdout + r.stderr)
+    r = subprocess.run([PY, str(S / "heavy.py"), "run", "--", PY, "-c", "import sys; sys.exit(3)"], env=env,
+                       capture_output=True, text=True)
+    check("heavy.py run exits with the command's code and frees the lock",
+          r.returncode == 3 and not (locks / "heavy.json").exists(), r.stdout + r.stderr)
+
+    # sprint worktrees
+    (proj / ".gitignore").write_text(".aeom/\n")
+    (proj / "src" / "a").mkdir()
+    (proj / "src" / "b").mkdir()
+    (proj / "src" / "a" / "x.ts").write_text("export const x = 1;\n")
+    (proj / "src" / "b" / "y.ts").write_text("export const y = 1;\n")
+    git(proj, "init", "-q", "-b", "main")
+    git(proj, "add", "-A")
+    git(proj, "commit", "-q", "-m", "base")
+    W = lambda *x: run(str(S / "worktree.py"), *x, *P)
+    r = W("open", "--sprint", "s1", "--owns", "src/a/**")
+    check("worktree.open refuses while build.json#parallel_sprints is off", r.returncode == 1 and "parallel" in r.stderr,
+          r.stdout + r.stderr)
+    probe = ("import os; print('PORT=' + os.environ.get('PORT', '-')); print('CWD=' + os.getcwd()); "
+             "print('LOCK=' + os.environ.get('AEOM_HEAVY_HELD', '-'))")
+    cfg = set_cfg(proj, parallel_sprints=True,
+                  worktrees={"max": 2, "dir": "../wts", "env": {"PORT": "40{slot}0"}},
+                  heavy={"groups": ["full"], "patterns": ["playwright test"]},
+                  checks={"fast": [{"name": "probe", "cmd": f'"{PY}" -c "{probe}"'}],
+                          "full": [{"name": "unit", "cmd": f'"{PY}" -c "{probe}"'}]})
+    r1 = W("open", "--sprint", "s1", "--owns", "src/a/**")
+    r2 = W("open", "--sprint", "s2", "--owns", "src/a/x.ts")
+    r3 = W("open", "--sprint", "s2", "--owns", "src/b/**")
+    r4 = W("open", "--sprint", "s3", "--owns", "docs/**")
+    wt1, wt2 = (ws / "wts" / "s1").resolve(), (ws / "wts" / "s2").resolve()
+    check("worktree.open gives two sprints their own worktree, slot and port", r1.returncode == 0 and r3.returncode == 0
+          and (wt1 / "src" / "a" / "x.ts").exists() and "PORT=4020" in r3.stdout.replace("'", ""),
+          r1.stdout + r1.stderr + r3.stdout + r3.stderr)
+    check("worktree.open refuses a file another sprint owns", r2.returncode == 1 and "s1" in r2.stderr, r2.stderr)
+    check("worktree.open refuses past build.json#worktrees.max", r4.returncode == 1 and "slots" in r4.stderr, r4.stderr)
+    check("the worktree marker stays out of git status", git(wt1, "status", "--porcelain") == "",
+          git(wt1, "status", "--porcelain"))
+
+    (a / "build_session.json").write_text(json.dumps({"active": True, "started": "2026-12-06T00:00:00+00:00"}))
+    ev = lambda tool, path, cwd=wt1, **ti: {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(cwd),
+                                            "tool_input": {"file_path": str(path), **ti}}
+    sh = lambda c, cwd=wt1: {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(cwd),
+                             "tool_input": {"command": c}}
+    check("hook: in a worktree, a file another sprint owns is denied",
+          t.denied(t.hook("pre", ev("Edit", wt1 / "src" / "b" / "y.ts", old_string="1", new_string="2"))))
+    check("hook: in a worktree, the sprint's own file is allowed",
+          not t.denied(t.hook("pre", ev("Edit", wt1 / "src" / "a" / "x.ts", old_string="1", new_string="2"))))
+    check("hook: in a worktree, the project's locked paths stay locked",
+          t.denied(t.hook("pre", ev("Write", wt1 / "e2e" / "acceptance" / "a.spec.ts", content="x"))))
+    check("hook: the worktree marker is denied to the edit tools",
+          t.denied(t.hook("pre", ev("Write", wt1 / ".aeom-worktree.json", content="{}"))))
+    check("hook: a heavy command outside heavy.py is denied during a build",
+          t.denied(t.hook("pre", sh("npx playwright test tests/e2e/a.spec.ts"))))
+    check("hook: the same command through heavy.py run is allowed",
+          not t.denied(t.hook("pre", sh('python "aeom/scripts/heavy.py" run --label e2e -- npx playwright test'))))
+    check("hook: heavy.py run does not let a write to a protected file through",
+          t.denied(t.hook("pre", sh("python heavy.py run -- sed -i 's/a/b/' .aeom/ledger.json", cwd=proj))))
+
+    rg = run(str(S / "build_gate.py"), *P, "--stage", "fast", "--no-save", "--json", "--worktree", str(wt2))
+    rep = json.loads(rg.stdout or "{}")
+    tail = (rep.get("checks") or [{}])[0].get("tail", "").replace("\\", "/")
+    check("build_gate --worktree runs in the worktree with its slot's environment",
+          rep.get("result") == "green" and "PORT=4020" in tail and str(wt2).replace("\\", "/") in tail,
+          rg.stdout[-800:] + rg.stderr)
+    rg = run(str(S / "build_gate.py"), *P, "--stage", "fast", "--no-save", "--worktree", str(ws))
+    check("build_gate --worktree refuses a folder that is not a sprint worktree", rg.returncode == 1, rg.stderr)
+    genv = {**os.environ, "AEOM_LOCK_DIR": str(locks)}
+    genv.pop("AEOM_HEAVY_HELD", None)
+    holder = subprocess.Popen([PY, str(S / "heavy.py"), "run", "--label", "other", "--", PY, "-c",
+                               "import time; time.sleep(3)"], env=genv)
+    for _ in range(100):
+        if (locks / "heavy.json").exists():
+            break
+        time.sleep(0.05)
+    rg = subprocess.run([PY, str(S / "build_gate.py"), *P, "--stage", "full", "--no-save", "--no-reuse", "--json"],
+                        env=genv, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    holder.wait(30)
+    rep = json.loads(rg.stdout or "{}")
+    unit = next((c for c in rep.get("checks", []) if c.get("name") == "unit"), {})
+    fastc = next((c for c in rep.get("checks", []) if c.get("name") == "probe"), {})
+    check("build_gate waits for the heavy lock around a heavy group's checks only",
+          unit.get("heavy_wait_s", 0) >= 1 and "LOCK=-" not in unit.get("tail", "") and "LOCK=-" in fastc.get("tail", "")
+          and "heavy_wait_s" not in fastc, json.dumps(rep)[-900:] + rg.stderr)
+
+    set_cfg(proj, heavy={"groups": ["full"], "patterns": ["playwright test"], "wait_max_s": 1})
+    holder = subprocess.Popen([PY, str(S / "heavy.py"), "run", "--label", "other", "--", PY, "-c",
+                               "import time; time.sleep(4)"], env=genv)
+    for _ in range(100):
+        if (locks / "heavy.json").exists():
+            break
+        time.sleep(0.05)
+    rg = subprocess.run([PY, str(S / "build_gate.py"), *P, "--stage", "full", "--no-save", "--no-reuse", "--json"],
+                        env=genv, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    holder.wait(30)
+    rep = json.loads(rg.stdout or "{}")
+    unit = next((c for c in rep.get("checks", []) if c.get("name") == "unit"), {})
+    check("a heavy check that cannot get the lock in time is red and names the holder, without running",
+          rep.get("result") == "red" and unit.get("heavy_busy") and "other" in unit.get("tail", ""),
+          json.dumps(rep)[-900:] + rg.stderr)
+
+    (wt1 / "src" / "a" / "x.ts").write_text("export const x = 2;\n")
+    c1 = W("close", "--sprint", "s1")
+    git(wt1, "commit", "-q", "-am", "s1 work")
+    c2 = W("close", "--sprint", "s1")
+    git(proj, "merge", "-q", "--no-edit", "sprint/s1")
+    c3 = W("close", "--sprint", "s1")
+    c4 = W("close", "--sprint", "s2", "--discard")
+    check("worktree.close refuses uncommitted work, then an unmerged branch",
+          c1.returncode == 1 and "uncommitted" in c1.stderr and c2.returncode == 1 and "not merged" in c2.stderr,
+          c1.stderr + c2.stderr)
+    check("worktree.close removes a merged sprint and a discarded one, with their branches",
+          c3.returncode == 0 and c4.returncode == 0 and not wt1.exists() and not wt2.exists()
+          and "sprint/" not in git(proj, "branch") and json.loads((a / "worktrees.json").read_text())["open"] == {},
+          c3.stdout + c3.stderr + c4.stdout + c4.stderr + git(proj, "branch"))
+
+
 def main() -> int:
-    for fn in (gate_runner, planning, knowledge_and_tools):
+    for fn in (gate_runner, planning, knowledge_and_tools, parallel):
         ws = Path(tempfile.mkdtemp(prefix="aeom-011-"))
         try:
             fn(ws)

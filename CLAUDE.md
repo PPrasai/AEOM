@@ -57,7 +57,8 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 - **QA** (`playbooks/qa.md`): failures are defects with a severity (`defects.py`). An open blocker makes every gate red: stop the build and tell the owner.
 - **Findings, not silence:** a plan gap an implementer may decide alone inside a frozen contract is logged with `findings.py add`. A decision that `governance_rules.json#decision_rights` gives to the owner is raised with `findings.py escalate`. Unsure which row applies: escalate.
 - **A change after release is classified first** (defect, gap, new wish). A new wish or small gap is planned as an Increment (`playbooks/increment.md`), not by reopening every frozen artifact.
-- **Switches:** each of these can be turned off alone (`governance_rules.json#switches`). Background lanes and parallel sprints are off until a project's `build.json` enables them.
+- **Switches:** each of these can be turned off alone (`governance_rules.json#switches`). Background lanes and parallel sprints are off until a project's `build.json` enables them. Parallel sprints run in worktrees from `worktree.py` (`playbooks/implement.md`, "Two implementers").
+- **Heavy runs take turns, machine-wide:** e2e, docker builds and full gates go through `heavy.py run -- <command>` (or `build_gate.py`, which takes the same lock), never two at once, even across projects.
 
 ## Hard rules (deterministic tooling enforces these; do not work around it)
 

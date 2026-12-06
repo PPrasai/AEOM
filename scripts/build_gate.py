@@ -209,7 +209,12 @@ def _impact_cmd(run: Run, chk: dict, cmd: str) -> tuple[str, bool, str]:
     icfg = impact.load_cfg(run.proj) if (run.proj / ".aeom" / impact.CONFIG).exists() else None
     if run.stage == "done" or not icfg:
         return cmd.replace("{specs}", ""), False, ""
-    sel = impact.local_select(run.proj, icfg)
+    at = None
+    if run.root != run.proj:                  # a sprint worktree: select over its own tree
+        top = lib.git(run.proj, "rev-parse", "--show-toplevel")
+        rel = Path(run.proj).resolve().relative_to(Path(top.strip()).resolve()) if top else Path(".")
+        at = run.root / rel
+    sel = impact.local_select(run.proj, icfg, at=at)
     impact.record(run.proj, sel)
     if sel["all"]:
         return cmd.replace("{specs}", ""), False, "impact: every test picked"
@@ -246,16 +251,32 @@ def run_check(run: Run, group: str, chk: dict) -> dict:
 
     timeout = chk.get("timeout_s") or (cfg.get("timeouts_s") or {}).get(group) or 900
     retries = 0 if run.stage == "done" else int(chk.get("retry", 0))
-    code, out, dur = _once(cmd, cwd, timeout, run.env)
-    attempts, total = 1, dur
-    first_tail = ""
-    while code != 0 and attempts <= retries:
-        first_tail = first_tail or "\n".join(out.strip().splitlines()[-20:])
+    import contextlib
+    import heavy  # noqa: E402  (same scripts dir)
+    is_heavy = chk.get("heavy", group in ((cfg.get("heavy") or {}).get("groups") or []))
+    ctx = heavy.heavy_lock(f"gate {group}/{chk['name']}", run.proj.name, wait_max_s=float(
+        (cfg.get("heavy") or {}).get("wait_max_s", 1200))) if is_heavy else contextlib.nullcontext()
+    try:
+        lk = ctx.__enter__()
+    except heavy.HeavyBusy as e:              # red, saying who holds the machine; nothing ran
+        return {**base, "exit": 75, "pass": False, "duration_s": 0.0, "tail": str(e), "heavy_busy": True}
+    if not is_heavy:
+        lk = None
+    try:                                      # one heavy run at a time on this machine (heavy.py)
         code, out, dur = _once(cmd, cwd, timeout, run.env)
-        attempts += 1
-        total = round(total + dur, 1)
+        attempts, total = 1, dur
+        first_tail = ""
+        while code != 0 and attempts <= retries:
+            first_tail = first_tail or "\n".join(out.strip().splitlines()[-20:])
+            code, out, dur = _once(cmd, cwd, timeout, run.env)
+            attempts += 1
+            total = round(total + dur, 1)
+    finally:
+        ctx.__exit__(None, None, None)
     r = {**base, "exit": code, "pass": code == 0, "duration_s": total,
          "tail": "\n".join(out.strip().splitlines()[-TAIL_LINES:])}
+    if is_heavy and getattr(lk, "waited_s", 0):
+        r["heavy_wait_s"] = lk.waited_s
     if attempts > 1:
         r["attempts"] = attempts
         if r["pass"]:
@@ -581,18 +602,28 @@ def main() -> int:
     ap.add_argument("--source", default="cli", help="who ran the gate (cli, post-edit, stop, session-end, lane)")
     ap.add_argument("--lane-evidence", help="with --stage capability: a green lane report standing in for the checks")
     ap.add_argument("--checks", help="comma list: run only these checks (a partial report)")
+    ap.add_argument("--worktree", help="run in this sprint worktree (worktree.py), with its slot's environment")
     ap.add_argument("--json", dest="as_json", action="store_true")
     a = ap.parse_args()
     proj = Path(a.project).resolve()
     if not (proj / ".aeom" / "project.json").exists():
         lib.die(f"{proj} is not an AEOM project")
+    root = env = None
+    if a.worktree:
+        wt = lib.worktree_of(Path(a.worktree))
+        if not wt:
+            lib.die(f"{a.worktree} is not a sprint worktree (no {lib.WORKTREE_MARKER}; open one with worktree.py)")
+        marker, root = wt
+        if Path(marker.get("project", "")).resolve() != proj:
+            lib.die(f"{a.worktree} belongs to {marker.get('project')}, not {proj}")
+        env = marker.get("env") or None
     if a.stage == "capability" and not a.capability:
         lib.die("--stage capability needs --capability CAP-xx")
     if a.lane_evidence and a.stage != "capability":
         lib.die("--lane-evidence is only for --stage capability")
     rep = run_gate(proj, a.stage, a.capability, save=not a.no_save, reuse=not a.no_reuse,
                    keep_going=a.keep_going, only_failed=a.only_failed, source=a.source,
-                   lane_evidence=a.lane_evidence,
+                   lane_evidence=a.lane_evidence, root=root, env=env,
                    names=[x.strip() for x in a.checks.split(",") if x.strip()] if a.checks else None)
     print(json.dumps(rep, indent=2) if a.as_json else render(rep))
     return 0 if rep["result"] == "green" else 1
