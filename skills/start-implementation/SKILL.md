@@ -9,7 +9,7 @@ description: >-
   verifies the project is implementation-ready (frozen knowledge, frozen
   acceptance suite, build binding, real captured fixtures), then builds a walking
   skeleton and one capability at a time — fresh implementer per capability, TDD,
-  two-stage review, and an independent evaluator that uses the running app —
+  review and an independent evaluator that uses the running app, started together —
   until every acceptance item passes. Stops to log and escalate any Discovery.
   Works from the aeom-projects root against any target project. It is the
   deliberate build gate: never start it automatically or as a continuation of
@@ -60,21 +60,28 @@ Follow `aeom/playbooks/implement.md` exactly:
    items, the frozen sections that name their ids, the stack packs, the matching knowledge
    entries) and the playbook. It works TDD red-first and logs every plan gap it decides
    alone as a finding (`findings.py add`).
-3. **Review by fresh subagents on the strongest model, started together:** spec compliance
-   (nothing missing, nothing extra) and code quality (stack packs, contracts, playbook §3
-   rules); ux as well on a UI project. Where the owner asked for lighter ceremony, one
-   combined review per slice.
+3. **Judge in parallel** (`implement.md` §2d). On the committed tree (commit A), I start in one
+   message, as fresh subagents on the strongest model: the review (spec compliance, code
+   quality, and ux on a UI project; one combined review per slice where the owner asked for
+   lighter ceremony), the **independent evaluator** (read-only on the product, runs
+   `aeom/playbooks/evaluate.md`), and step 4's gate. The evaluator starts the app while the gate
+   runs and records verdicts (`acceptance.py mark … --commit A`) only once the gate is green on A.
 4. `build_gate.py --stage full`. Cheap groups run first and the run stops at the first red
    group; `--only-failed` re-runs what was red; a check green on the same tree is reused, so
    I read the implementer's saved evidence instead of running the gate again.
-5. **Independent evaluator** (fresh subagent, strongest model, read-only on the product) runs
-   `aeom/playbooks/evaluate.md` against the capability's acceptance items in the running app,
-   writes evidence and records verdicts with `acceptance.py mark`. Failures go back to step 2
-   as the next task list.
+5. **Fixes, then a narrow re-check.** Review fixes never move the evaluator's tree: they go in a
+   worktree from A with `parallel_sprints`, or start when the evaluator returns. After the fixes
+   are committed, `acceptance.py recheck --since A` lists the verdicts the fixes reach, and a fresh
+   evaluator re-checks only those. Failures go back to step 2 as the next task list.
 6. Capability done when `build_gate.py --stage capability --capability <CAP>` is green; commit.
-7. **At each slice close** (`implement.md` §2a): the whole e2e once, one evaluator pass,
+7. **At each slice close** (`implement.md` §2a): the whole e2e once, one review and one
+   evaluator pass started together (§2d),
    `findings.py forward --slice <n>` and the fixes to the slices not built yet, lessons
    proposed to the Knowledge Manager (`knowledge.py propose`).
+
+**I don't wait** (`GOV-dont-wait`): while an owner answer, CI, the heavy lock or a subagent is
+pending, I park the question with `findings.py escalate --default` and start the next unblocked
+task. When I report a wait, I name the work running meanwhile.
 
 Failures the evaluator or QA finds are defects with a severity (`defects.py`, `playbooks/qa.md`).
 An open **blocker** makes every gate red: I stop the build and tell you first.

@@ -9,6 +9,10 @@ AIP-aeom-core-006 and the scripts named below.
 *code-quality reviewer* and the *evaluator* run on the knowledge-phase model class, each in a
 fresh context. Judging is where model capability buys correctness.
 
+**Don't wait** (`GOV-dont-wait`, `harness/governance_rules.json#dont_wait`): an open owner question,
+a CI run, the heavy lock or a background agent never stops the build while another task is
+unblocked. Judging runs in parallel for the same reason (§2d).
+
 ## 0. Session start (every session, no exceptions)
 
 `python aeom/scripts/build_session.py start --project <dir> --actor <who> --model <name>`
@@ -46,7 +50,8 @@ For the next capability in SPECIFICATION §2 order:
    A plan gap the implementer may decide alone, inside a frozen contract, is a **finding**:
    `findings.py add --slice … --where … --finding … --decision … --root-cause …`. Never silent.
 4. **Stage-1 review — spec compliance** (fresh subagent). Stages 1 and 2 (and the ux review on a
-   UI project) start together as parallel fresh contexts on the same commit. Diff vs sprint contract and acceptance
+   UI project) start together as parallel fresh contexts on the same commit, at the same time as
+   the gate (step 6) and the evaluator (step 7): see §2d. Diff vs sprint contract and acceptance
    items: everything required is present; nothing extra was built (YAGNI); every external call
    goes through a runtime schema; every data view has loading/empty/error/partial states.
 5. **Stage-2 review — code quality** (fresh subagent). Against the stack packs, the contracts'
@@ -55,10 +60,14 @@ For the next capability in SPECIFICATION §2 order:
    Cheap groups run first and the run stops at the first red group; after a fix,
    `--only-failed` re-runs what was red, then one complete run confirms. A check already green on
    the same tree is reused, so the orchestrator reads the saved evidence instead of running the
-   gate again after the implementer's green run.
-7. **Evaluate.** Hand the capability to the evaluator (`playbooks/evaluate.md`). Failed items
-   come back with the evaluator's report as the next task list. Three failures of the same item
-   ⇒ escalate (acceptance.py prints `ESCALATE`).
+   gate again after the implementer's green run. It runs while the reviewers and the evaluator
+   work (§2d).
+7. **Evaluate.** Hand the capability to the evaluator (`playbooks/evaluate.md`) together with the
+   reviewers, not after them (§2d). It starts the app while the gate runs and records verdicts
+   once the gate is green on the commit it judged. After the review fixes it re-checks only the
+   items `acceptance.py recheck --since <that commit>` lists. Failed items come back with the
+   evaluator's report as the next task list. Three failures of the same item ⇒ escalate
+   (acceptance.py prints `ESCALATE`).
 8. **Capability done** when `build_gate.py --stage capability --capability <CAP>` is green
    (no open major defect on it). Commit, append a progress note, move to the next capability.
 
@@ -99,7 +108,8 @@ The orchestrator (knowledge-phase model) does the following; the implementers on
 1. Run the whole e2e suite once, across every width and locale, then the slower checks. No whole
    e2e run inside a sprint: sprints run the specs they add or change. With `.aeom/impact.json`
    (§2b) the whole run is CI's: push the committed tree and let the `ci` check take CI's result.
-2. One combined review and one evaluator pass for the slice, on a committed tree.
+2. One combined review and one evaluator pass for the slice, on a committed tree, started
+   together and judged as in §2d: the evaluator re-checks only what the review fixes reach.
 3. **Apply findings forward.** `findings.py forward --slice <n>` lists the slice's findings by
    class. On the knowledge-phase model, search the slices not built yet for the same classes and
    fix them in one batched change request per artifact. The next slice should not find them again.
@@ -155,6 +165,47 @@ The orchestrator (knowledge-phase model) does the following; the implementers on
    the orchestrator. The delegation expires after `--hours` (default 6).
 4. **Evidence a spec or report names must exist.** `acceptance.py evidence-check --file <doc>`
    lists the files nobody captured; `acceptance.py mark --pass` refuses such a report.
+
+## 2d. Judge in parallel (2026-12-07)
+
+Why: [E2: owner 2026-12-06] "I am still not satisfied with the implementation speed. Since we spend
+so much time on planning stage, the implementation should be very fast!" [E1: PetCare PR 2a,
+2026-12-06, UTC]: code 12:50→13:33 with two implementers, then one stage after another: review
+→13:47, fixes →13:55, targeted e2e, bundle and stability →14:20, evaluator →14:50. Two thirds of
+the build was judging, each judge a cold start, and the evaluator also started its app cold.
+
+On a committed tree, commit A (`git rev-parse HEAD`):
+
+1. **Start the judges together.** In one message: the combined review (or the stage 1 and 2
+   reviewers, and ux), the evaluator, and the gate with the targeted checks. Every judge is a
+   fresh context on the knowledge-phase model. The evaluator starts the app (`build.json#init`)
+   while the gate runs (warm start). If the gate's e2e starts a server on the same port, start the
+   app as soon as the e2e group is done.
+2. **No verdict before the gate is green on A.** The evaluator may drive the app and write
+   evidence meanwhile. Its report names A, and it records each verdict with `acceptance.py mark
+   … --commit A`. If the gate is red, it records nothing and returns: the red check is the next task.
+3. **Review fixes never move the evaluator's tree.** With `build.json#parallel_sprints`, the fixer
+   works in a worktree from A (`worktree.py open --sprint <cap>-fix --base A`), and the
+   orchestrator merges it when the evaluator returns. Without it, the fixer starts when the
+   evaluator returns and fixes the review and the evaluator findings as one list. The review time
+   is hidden either way.
+4. **Then re-check only what the fixes reach.** Commit the fixes (B), then run `acceptance.py
+   recheck --project <dir> --since A`. It lists these verdicts judged at A:
+   - every FAIL;
+   - a test-backed item whose test changed, or that impact selection picks for A→B (`acceptance.json`
+     `check` + `.aeom/impact.json`);
+   - an evaluator-only item whose slice's `slice_paths` match a changed file, or else whose
+     capability has a test that is picked;
+   - every item it cannot link to files: no impact.json, a test outside `impact.json#specs`, a
+     capability with no scripted item, or a selection that falls back to every test.
+
+   The gate re-runs the picked tests (`"select": "impact"`). A fresh evaluator re-checks only the
+   listed `evaluator_browser` items on B. Every other item keeps its verdict at A.
+5. **The guarantee does not change.** Every verdict names the commit it judged. `mark --commit`
+   refuses a PASS whose evidence report does not name that commit, and a commit outside HEAD's
+   history. A PASS whose files changed after its commit is stale (`acceptance.py stale`), and
+   `build_gate.py --stage done` stays red until the item is re-run, or its named test runs green in
+   that same gate run. `recheck` narrows the re-check in the middle of a build; it never clears a stale verdict.
 
 ## 3. Rules the code must follow (each one is a past project's bug)
 

@@ -1,6 +1,6 @@
 {
   "$id": "aeom/harness/governance_rules.json",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Governance: specialized reviewer constraints, risk classification, approval authority, and trade-off resolution. Control is proportional to risk; routine engineering stays autonomous.",
   "reviewers": {
     "common_constraints": [
@@ -473,6 +473,32 @@
     "when_unsure": "An agent that cannot tell which row applies escalates.",
     "log": "scripts/findings.py escalate raises an owner decision, and answer records the owner's words and the outcome (approved_unchanged | changed | rejected) in .aeom/escalations.jsonl. Agent decisions inside a frozen contract are findings (findings.py add).",
     "review": "At each retrospective: rows the owner always answers 'approved_unchanged' are candidates to move to the agents (harness/metrics.json#escalations)."
+  },
+  "dont_wait": {
+    "id": "GOV-dont-wait",
+    "adopted_by": "the owner, 2026-12-06 (harness PR 2026-12-07)",
+    "authority": "[E2: owner 2026-12-06] \"DON'T WAIT, are the golden words. As long as your next tasks are not blocked, you should proceed< If I am not mistaken, AEOM already says this. Blockers are the deaths of an agentic engineering enterprise. We want to work around blockers, not wait.\"",
+    "rule": "An agent never idles on an owner answer, a CI run, the heavy-run lock or a background agent while any next task is unblocked. It works around the blocker and comes back to it when it clears.",
+    "when_something_blocks": [
+      "Park the question with a default: `findings.py escalate … --default \"<what you do meanwhile>\"`. The default is what you do while you wait; it never takes an owner row of decision_rights itself (irreversible, money, production deploy, …).",
+      "List the tasks that do not depend on the blocked thing and start one: the next sprint's tests or contract read, the next capability in another worktree, review of what is already committed, the findings-forward pass, knowledge proposals, the board snapshot.",
+      "Run the slow thing in the background (CI, a heavy run through heavy.py, a background implementer with build_session.py delegate) and pick up its result when it arrives.",
+      "Return to the blocked task as soon as it clears: the answer arrives, CI reports, the lock frees, the agent returns."
+    ],
+    "only_these_wait_for_the_owner": [
+      "freezes and high-tier approvals (check_transition.py, state_transition_authority)",
+      "merges",
+      "the explicit start of implementation (README invariant 6)",
+      "a `stop` instruction on the owner board, and an open blocker defect (defect_severity.blocker): the build stops and the owner is told"
+    ],
+    "process_defect": "Reporting 'waiting for X' without naming the unblocked work in progress is a process defect. Say what runs meanwhile, or say that nothing is unblocked and why.",
+    "cited_by": [
+      "CLAUDE.md",
+      "README.md invariant 8",
+      "playbooks/implement.md",
+      "playbooks/owner_board.md",
+      "skills/start-implementation/SKILL.md"
+    ]
   },
   "roles": {
     "adopted_by": "AIP-aeom-core-011",
