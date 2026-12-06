@@ -375,6 +375,77 @@ def commit_guard(ws: Path) -> None:
           r.returncode == 1 and "does not tell changes apart" in r.stdout, r.stdout + r.stderr)
 
 
+def first_ci_run(ws: Path) -> None:
+    """GymKhata 2026-12-06: the first CI run on a pushed feature branch, with no green run yet. The range used to
+    be upstream..sha, which is empty right after a push, so every CI failure was recorded as a miss."""
+    proj, _ = setup(ws)
+    a = proj / ".aeom"
+    git(proj, "checkout", "-q", "-b", "feature")
+    write(proj, "src/app/billing/page.tsx", "export default 7;\n")
+    commit(proj, "billing change")
+    write(proj, "docs/readme.md", "more notes\n")
+    sha = commit(proj, "docs")
+    git(proj, "push", "-q", "-u", "origin", "feature")
+    ci_result(proj, sha, "failure", ["tests/e2e/billing.spec.ts"])
+    r = impact(proj, "ci-check", "--sha", sha, "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    check("the first CI run on a pushed branch compares from where it left main, not from itself: a failure "
+          "the selection picks is caught, not a miss",
+          r.returncode == 0 and out.get("caught") == ["tests/e2e/billing.spec.ts"] and not out.get("misses")
+          and "left origin/main" in out.get("base", ""), r.stdout + r.stderr)
+
+    # an unrelated failure is still a miss, and it records the base as a commit, not a ref that moves
+    ci_result(proj, sha, "failure", ["tests/e2e/billing.spec.ts", "tests/e2e/help.spec.ts"])
+    r = impact(proj, "ci-check", "--sha", sha, "--json")
+    rec = next((e for e in t_jsonl(a / "impact" / "misses.jsonl") if e.get("event") == "open"), {})
+    main_sha = git(proj, "rev-parse", "origin/main")
+    check("a real miss is still recorded, with its base as a commit id", r.returncode == 1
+          and rec.get("spec") == "tests/e2e/help.spec.ts" and rec.get("base") == main_sha, json.dumps(rec))
+    impact(proj, "triage", "--id", rec.get("id", "M-001"), "--cause", "flaky", "--evidence", "x", "--actor", "agent")
+
+    # a miss an older harness recorded over an empty range is re-checked and closed as not_a_miss
+    snap = a / "impact" / "adapters" / "old.json"
+    snap.write_text((a / "impact.json").read_text())
+    with (a / "impact" / "misses.jsonl").open("a") as f:
+        f.write(json.dumps({"id": "M-009", "event": "open", "at": "2026-12-06T00:00:00+00:00", "sha": sha,
+                            "base": "origin/feature", "spec": "tests/e2e/billing.spec.ts", "run": "ci://x",
+                            "changed": [], "adapter": "old.json"}) + "\n")
+        f.write(json.dumps({"id": "M-010", "event": "open", "at": "2026-12-06T00:00:00+00:00", "sha": sha,
+                            "base": "origin/feature", "spec": "tests/e2e/help.spec.ts", "run": "ci://x",
+                            "changed": [], "adapter": "old.json"}) + "\n")
+    rep = gate(proj, "fast")
+    check("before the re-check the empty-range misses turn the gate red", rep["result"] == "red", json.dumps(rep))
+    r = impact(proj, "ci-check", "--sha", sha, "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    closed = {e["id"]: e for e in t_jsonl(a / "impact" / "misses.jsonl") if e.get("event") == "closed"}
+    check("ci-check closes an empty-range miss whose test the range picks, as not_a_miss with evidence",
+          [x["id"] for x in out.get("rechecked", [])] == ["M-009"] and closed.get("M-009", {}).get("cause")
+          == "not_a_miss" and "billing" in closed.get("M-009", {}).get("evidence", ""), r.stdout + r.stderr)
+    rep = gate(proj, "fast")
+    check("an empty-range miss the range does not pick stays open (a real miss)", "M-010" not in closed
+          and rep["result"] == "red" and any("M-010" in p for p in rep["problems"])
+          and not any("M-009" in p for p in rep["problems"]), json.dumps(rep["problems"]))
+
+    # nothing earlier to compare with: CI failures count as caught, never as misses
+    lone = ws / "lone"
+    lone.mkdir()
+    shutil.copytree(proj / ".aeom", lone / ".aeom")
+    for x in (lone / ".aeom" / "impact").glob("*.json*"):
+        x.unlink()
+    for rel in ("graph.py", "ci_status.py", "record_args.py", ".gitignore"):
+        shutil.copy(proj / rel, lone / rel)
+    shutil.copytree(proj / "tests", lone / "tests")
+    shutil.copytree(proj / "src", lone / "src")
+    git(lone, "init", "-q", "-b", "main")
+    lsha = commit(lone, "only commit")
+    ci_result(lone, lsha, "failure", ["tests/e2e/help.spec.ts"])
+    r = impact(lone, "ci-check", "--sha", lsha, "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    check("with no earlier commit to compare with, a CI failure is caught, not a miss",
+          r.returncode == 0 and out.get("caught") == ["tests/e2e/help.spec.ts"] and not out.get("misses")
+          and "no earlier commit" in out.get("base", ""), r.stdout + r.stderr)
+
+
 def t_jsonl(p: Path) -> list[dict]:
     return [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
 
@@ -383,7 +454,7 @@ def main() -> int:
     if not GIT:
         print("git is required")
         return 1
-    for fn in (selection, ci_loop, commit_guard):
+    for fn in (selection, ci_loop, commit_guard, first_ci_run):
         ws = Path(tempfile.mkdtemp(prefix="aeom-012-"))
         try:
             fn(ws)

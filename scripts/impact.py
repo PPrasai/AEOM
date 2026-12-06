@@ -24,6 +24,10 @@ ci-check    reads the CI result of a commit (GitHub through `gh`, or a report fi
             compares the failed tests with what `select` picks for the commits since the last green CI run.
             With no --sha it reads HEAD when a remote branch contains it, else the newest commit HEAD shares
             with its upstream (CI never saw local commits), and says so in a note.
+            The range CI covers starts at the last green CI commit, else where the commit left the remote's
+            default branch; with neither, every failure counts as caught (CI's failure still fails the gate).
+            An untriaged miss recorded over an empty range (older harness) is re-selected with its adapter
+            snapshot over that range and closes as not_a_miss when its test is picked.
             A failed test that was not picked is a MISS, recorded open in .aeom/impact/misses.jsonl. A CI run that
             ends without a test report (a broken workflow) is recorded as ci_broken. Both turn every gate stage red.
 triage      every miss gets one cause, with evidence:
@@ -131,6 +135,40 @@ def pushed_head(proj: Path) -> tuple[str | None, str]:
         return mb.strip(), (f"HEAD {h[:12]} is not pushed; checking {mb.strip()[:12]}, the last commit it shares "
                             f"with {up.strip()} (push, then ci-check again)")
     return h, f"HEAD {h[:12]} is not pushed and its branch has no upstream: CI has not run on it"
+
+
+def _rev(proj: Path, ref: str) -> str | None:
+    out = git(proj, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return out.strip() if out and out.strip() else None
+
+
+def default_branch(proj: Path) -> str | None:
+    """The remote's default branch (origin/HEAD, else origin/main or origin/master) of the upstream's remote."""
+    up = git(proj, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    remote = up.strip().split("/", 1)[0] if up and "/" in up else "origin"
+    sym = git(proj, "symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD")
+    for ref in ([sym.strip()] if sym and sym.strip() else []) + [f"{remote}/main", f"{remote}/master"]:
+        if _rev(proj, ref):
+            return ref
+    return None
+
+
+def ci_base(proj: Path, st: dict, sha: str) -> tuple[str | None, str]:
+    """(base sha, where it came from) for the commits a CI run at sha covers: the last green CI commit (or, after
+    a rewrite, its common ancestor with sha), else where sha left the remote's default branch. Never sha itself: an empty range
+    picks nothing and would turn every CI failure into a miss. None: nothing earlier to compare with."""
+    cands = [(st.get("last_green"), "last green CI run")]
+    db = default_branch(proj)
+    if db:
+        cands.append((db, f"where it left {db}"))
+    for ref, why in cands:
+        if not ref or not _rev(proj, ref):
+            continue
+        mb = git(proj, "merge-base", ref, sha)
+        mb = mb.strip() if mb else ""
+        if mb and mb != sha:
+            return mb, why
+    return None, "no earlier commit to compare with"
 
 
 def default_base(proj: Path) -> str:
@@ -477,6 +515,34 @@ def misses(proj: Path) -> dict[str, dict]:
     return out
 
 
+def recheck_empty_range_misses(proj: Path, st: dict) -> list[dict]:
+    """Misses recorded over an empty range (changed == [], before ci_base existed the base could be the CI commit
+    itself) were never selection misses. Each untriaged one is selected again over ci_base with the adapter
+    snapshot it was recorded with; when that picks its test it closes as not_a_miss, with the reasons as
+    evidence. One that is still not picked stays open: it is a real miss."""
+    out = []
+    for m in misses(proj).values():
+        if m.get("status") != "open" or m.get("changed") != []:
+            continue
+        snap = idir(proj) / "adapters" / str(m.get("adapter", ""))
+        if not snap.is_file() or not _rev(proj, m["sha"]):
+            continue
+        base, why = ci_base(proj, st, m["sha"])
+        if not base:
+            continue
+        sel = select(proj, lib.load_json(snap), base, m["sha"])
+        if m["spec"] not in sel["selected"]:
+            continue
+        reasons = "; ".join(f"{r['rule']}: {r['trigger']}" for r in sel["selected"][m["spec"]][:3])
+        lib.append_jsonl(idir(proj) / "misses.jsonl", {
+            "id": m["id"], "event": "closed", "at": lib.utc_now(), "cause": "not_a_miss", "actor": "impact.py",
+            "base": base, "evidence": f"recorded over an empty range ({m.get('base')}..{m['sha'][:12]}); over "
+                                      f"{base[:12]}..{m['sha'][:12]} ({why}) the adapter {snap.name} picks it: "
+                                      f"{reasons}"})
+        out.append({"id": m["id"], "spec": m["spec"], "closed": "not_a_miss", "base": base})
+    return out
+
+
 def open_problems(proj: Path) -> list[str]:
     """What turns every gate stage red: open or untriaged misses, and a CI that runs no tests."""
     if not (proj / ".aeom" / CONFIG).exists():
@@ -502,6 +568,7 @@ def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, co
         lib.die("no commit to check: give --sha, or run inside a git repository with a commit")
     ci = cfg.get("ci") or {}
     st = ci_state(proj)
+    rechecked = recheck_empty_range_misses(proj, st)
     if report_file:
         res = {"state": "done", "conclusion": conclusion or "failure", "run_id": "file", "url": report_file,
                "report": lib.load_json(Path(report_file))}
@@ -512,6 +579,8 @@ def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, co
     out = {"sha": sha, "state": res["state"], "run": res.get("url"), "misses": [], "caught": [], "flaky": []}
     if note:
         out["note"] = note
+    if rechecked:
+        out["rechecked"] = rechecked
     if res["state"] in ("pending", "missing"):
         out["why"] = res.get("why", "CI has not finished")
         return out
@@ -524,8 +593,11 @@ def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, co
     failed, flaky = failed_tests(res["report"], ci.get("format", "playwright-json"))
     failed = {spec_path(proj, cfg, f) for f in failed}
     out["flaky"] = sorted(spec_path(proj, cfg, f) for f in flaky)
-    base = st.get("last_green") or default_base(proj)
-    if failed:
+    base, base_why = ci_base(proj, st, sha)
+    out["base"] = f"{base[:12]} ({base_why})" if base else base_why
+    if failed and not base:
+        out["caught"] = sorted(failed)          # nothing to compare with: CI's failure still turns the gate red
+    elif failed:
         sel = select(proj, cfg, base, sha)
         known = {(m["sha"], m["spec"]) for m in misses(proj).values()}
         n = len(misses(proj))
@@ -541,6 +613,7 @@ def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, co
                     lib.write_json_atomic(snap, cfg)
                 lib.append_jsonl(idir(proj) / "misses.jsonl",
                                  {"id": mid, "event": "open", "at": lib.utc_now(), "sha": sha, "base": base,
+                                  "base_why": base_why,
                                   "spec": f, "run": res.get("url"), "changed": sel["changed"],
                                   "adapter": snap.name})
                 out["misses"].append({"id": mid, "spec": f})
@@ -730,6 +803,9 @@ def main() -> int:
               + ", ".join(f"{m['id']} {m['spec']}" for m in out["misses"])
               + (f"; caught {len(out['caught'])}" if out["caught"] else "")
               + (f" — {out['why']}" if out.get("why") else "")
+              + (f"\n  base: {out['base']}" if out.get("base") else "")
+              + "".join(f"\n  {r['id']} {r['spec']}: closed as not_a_miss (recorded over an empty range; "
+                        f"picked over {r['base'][:12]}..)" for r in out.get("rechecked", []))
               + (f"\n  note: {out['note']}" if out.get("note") else ""))
         return 1 if out["misses"] or out["state"] == "broken" else (2 if out["state"] != "done" else 0)
     if a.cmd == "triage":
