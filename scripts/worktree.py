@@ -76,7 +76,7 @@ def slot_env(cfg: dict, slot: int) -> dict[str, str]:
 
 def sh(cmd: str, cwd: Path, env: dict | None = None, timeout: int = 1800) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
+        p = subprocess.run(lib.shell_cmd(cmd), shell=True, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, env={**os.environ, **(env or {})})
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except subprocess.TimeoutExpired:

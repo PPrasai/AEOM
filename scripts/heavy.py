@@ -138,7 +138,7 @@ def main() -> int:
         if lk.waited_s >= 2:
             print(f"heavy lock: waited {lk.waited_s}s", file=sys.stderr, flush=True)
         if len(cmd) == 1:                          # one string: a shell command line
-            return subprocess.run(cmd[0], shell=True).returncode
+            return subprocess.run(lib.shell_cmd(cmd[0]), shell=True).returncode
         import shutil                              # an argv: run it as given (npx -> npx.cmd on Windows)
         return subprocess.run([shutil.which(cmd[0]) or cmd[0], *cmd[1:]]).returncode
     finally:

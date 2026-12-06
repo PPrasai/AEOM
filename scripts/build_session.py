@@ -11,6 +11,10 @@ Usage:
     python build_session.py end       --project <dir> --note "<what was done / what is next>"
                                       [--red-ack "<DIS id / escalation>"]   # required if the gate is red
     python build_session.py status    --project <dir>
+    python build_session.py pause     --project <dir> --for <ESC-/DIS-/artifact id> --actor <who>
+    python build_session.py resume    --project <dir> --actor <who> [--skip-init]
+    python build_session.py delegate  --project <dir> --sprint <id> --actor <who> [--hours 6]
+    python build_session.py collect   --project <dir> --sprint <id> --actor <who>
     python build_session.py toolchain-proof --project <dir>     # run init, smoke and every check on the scaffold
 
 readiness (the precondition gate for /start-implementation, and the last step of
@@ -26,6 +30,18 @@ AIP-aeom-core-011, for a project pinned to aeom_rules >= 11, readiness also requ
     the whole full stage on the scaffold, so a command that cannot run is found in planning, not in slice 0;
   * a cold read of every slice with no open question, made against the current plan (cold_read.py);
   * every e2e acceptance item's spec file present and under a locked path.
+
+pause / resume: a planning step inside a build (a contract change the owner decided mid-slice). `pause` needs an
+id the change answers (an escalation, a Discovery, or an artifact in the ledger) and lifts the locks and the Stop
+gate, because the session is no longer active; the build is not ended, so it is not counted as a new session.
+`resume` refuses while any artifact is mid-change (change_requested, revise, review or approved): planning finishes
+with a freeze first. It re-runs init and smoke (the schema may have moved), and the paused time is left out of the
+session's hours.
+
+delegate / collect: a background implementer is working in the main tree. While a sprint is delegated, the Stop
+gate does not block the orchestrator's turn (the tree is red mid-edit on purpose); it says which sprint it waits
+for. The delegation expires after --hours (default 6) and the gate blocks again. `end` refuses while a sprint is
+delegated: collect it first.
 
 start refuses unless readiness is green, then marks the session active (the hooks
 enforce locks and the Stop gate only while a session is active), runs build.json#init
@@ -214,7 +230,7 @@ def cmd_toolchain_proof(proj: Path) -> int:
 
 def _sh(cmd: str, cwd: Path, timeout: int) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True,
+        p = subprocess.run(lib.shell_cmd(cmd), shell=True, cwd=str(cwd), capture_output=True, text=True,
                            timeout=timeout, encoding="utf-8", errors="replace")
         return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()
     except subprocess.TimeoutExpired:
@@ -287,9 +303,112 @@ def cmd_start(proj: Path, actor: str, model: str | None, skip_init: bool) -> int
     return 0
 
 
+MID_CHANGE = {"change_requested", "revise", "review", "approved"}
+
+
+def _load(proj: Path) -> dict:
+    sp = session_path(proj)
+    return lib.load_json(sp) if sp.exists() else {}
+
+
+def _save(proj: Path, sess: dict) -> None:
+    session_path(proj).write_text(json.dumps(sess, indent=2), encoding="utf-8")
+
+
+def _progress(proj: Path, title: str, body: str) -> None:
+    prog = proj / ".aeom" / "progress.md"
+    head = "" if prog.exists() else "# Build progress log\n\nAppended by build_session.py end. Newest last.\n"
+    with prog.open("a", encoding="utf-8") as f:
+        f.write(f"{head}\n## {lib.utc_now()} — {title}\n\n{body.strip()}\n")
+
+
+def _known_id(proj: Path, ref: str) -> bool:
+    if any(e.get("id") == ref for e in lib.read_jsonl(proj / ".aeom" / "escalations.jsonl")):
+        return True
+    ids = {e.get("artifact_id") for e in lib.project_ledger(proj)["entries"]}
+    return ref in ids or any(ref in (i or "") for i in ids)
+
+
+def cmd_pause(proj: Path, ref: str, actor: str) -> int:
+    sess = _load(proj)
+    if not sess.get("active"):
+        lib.die("no active build session to pause")
+    if sess.get("delegated"):
+        lib.die(f"sprint {sess['delegated']['sprint']} is delegated: collect it before a planning pause")
+    if not _known_id(proj, ref):
+        lib.die(f"--for {ref}: name the escalation, Discovery or artifact this planning step answers")
+    sess.update(active=False, paused={"for": ref, "at": lib.utc_now(), "actor": actor})
+    _save(proj, sess)
+    _progress(proj, f"session #{sess.get('session_count', '?')} paused for planning ({actor})",
+              f"Planning step for {ref}. Locks and the Stop gate are lifted until `build_session.py resume`.")
+    print(f"OK: build session #{sess.get('session_count')} paused for {ref}. Locks are lifted; finish the planning "
+          f"step with a freeze, then `build_session.py resume`.")
+    return 0
+
+
+def cmd_resume(proj: Path, actor: str, skip_init: bool) -> int:
+    import datetime
+    sess = _load(proj)
+    if not sess.get("paused"):
+        lib.die("the build session is not paused")
+    states = lib.latest_states(lib.project_ledger(proj)["entries"])
+    mid = sorted(a for a, st in states.items() if st in MID_CHANGE)
+    if mid:
+        lib.die(f"still mid-change: {', '.join(mid)}. Planning finishes with a freeze before the build resumes.")
+    p = sess.pop("paused")
+    secs = (datetime.datetime.fromisoformat(lib.utc_now()) - datetime.datetime.fromisoformat(p["at"])).total_seconds()
+    sess["paused_s"] = round(float(sess.get("paused_s", 0)) + secs)
+    sess.setdefault("pauses", []).append({**p, "resumed": lib.utc_now(), "by": actor})
+    sess["active"] = True
+    _save(proj, sess)
+    (proj / ".aeom" / "build_owner.json").unlink(missing_ok=True)
+    _progress(proj, f"session #{sess.get('session_count', '?')} resumed ({actor})",
+              f"Planning step for {p['for']} done ({round(secs / 60)} min); the build continues.")
+    print(f"OK: build session #{sess.get('session_count')} active again after the pause for {p['for']}")
+    if not skip_init:
+        cfg = lib.load_build_config(proj)
+        root = proj / cfg.get("project_root", ".")
+        code, out = _sh(cfg["init"], root, 300)
+        print(f"\n== init ({cfg['init']}): exit {code}\n" + "\n".join(out.splitlines()[-20:]))
+        code, out = _sh(cfg["smoke"], root, 600)
+        print(f"\n== smoke ({cfg['smoke']}): exit {code}\n" + "\n".join(out.splitlines()[-30:]))
+        if code != 0:
+            print("\nFIRST TASK: the tree is broken after the planning step. Fix the smoke failure first.")
+    return 0
+
+
+def cmd_delegate(proj: Path, sprint: str, actor: str, hours: float) -> int:
+    sess = _load(proj)
+    if not sess.get("active"):
+        lib.die("no active build session")
+    if sess.get("delegated"):
+        lib.die(f"sprint {sess['delegated']['sprint']} is already delegated: collect it first")
+    sess["delegated"] = {"sprint": sprint, "at": lib.utc_now(), "actor": actor, "hours": hours}
+    _save(proj, sess)
+    print(f"OK: sprint {sprint} delegated for up to {hours} h. The Stop gate waits for it; "
+          f"`build_session.py collect --sprint {sprint}` when the implementer returns.")
+    return 0
+
+
+def cmd_collect(proj: Path, sprint: str, actor: str) -> int:
+    sess = _load(proj)
+    d = sess.get("delegated")
+    if not d or d.get("sprint") != sprint:
+        lib.die(f"sprint {sprint} is not delegated")
+    sess.pop("delegated")
+    sess.setdefault("delegations", []).append({**d, "collected": lib.utc_now(), "by": actor})
+    _save(proj, sess)
+    print(f"OK: sprint {sprint} collected. The Stop gate applies again: the tree must be green to finish a turn.")
+    return 0
+
+
 def cmd_end(proj: Path, note: str, red_ack: str | None) -> int:
     sp = session_path(proj)
     sess = lib.load_json(sp) if sp.exists() else {}
+    if sess.get("delegated"):
+        lib.die(f"sprint {sess['delegated']['sprint']} is delegated: `build_session.py collect` it before ending")
+    if sess.get("paused"):
+        lib.die(f"the session is paused for {sess['paused']['for']}: `build_session.py resume` before ending")
     # Ending a session is not a way around the Stop gate: run it, and require an explicit
     # acknowledgement (a Discovery id or escalation note) to end on red.
     cfg = lib.load_build_config(proj) or {}
@@ -309,8 +428,9 @@ def cmd_end(proj: Path, note: str, red_ack: str | None) -> int:
     sp.write_text(json.dumps(sess, indent=2), encoding="utf-8")
     try:                                        # AIP-011: build hours per accepted item need the session lengths
         import datetime
-        hours = round((datetime.datetime.fromisoformat(sess["ended"])
-                       - datetime.datetime.fromisoformat(sess["started"])).total_seconds() / 3600, 2)
+        hours = round(((datetime.datetime.fromisoformat(sess["ended"])
+                        - datetime.datetime.fromisoformat(sess["started"])).total_seconds()
+                       - float(sess.get("paused_s", 0))) / 3600, 2)
         lib.append_jsonl(lib.evidence_dir(proj) / "sessions.jsonl", {
             "session": sess.get("session_count"), "started": sess["started"], "ended": sess["ended"],
             "hours": hours, "actor": sess.get("actor"), "model": sess.get("model"), "gate": rep["result"]})
@@ -327,7 +447,11 @@ def cmd_end(proj: Path, note: str, red_ack: str | None) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["readiness", "start", "end", "status", "toolchain-proof"])
+    ap.add_argument("command", choices=["readiness", "start", "end", "status", "toolchain-proof", "pause", "resume",
+                                        "delegate", "collect"])
+    ap.add_argument("--for", dest="for_id", help="pause: the escalation, Discovery or artifact the step answers")
+    ap.add_argument("--sprint", help="delegate, collect: the sprint the background implementer works on")
+    ap.add_argument("--hours", type=float, default=6.0, help="delegate: when the Stop gate blocks again")
     ap.add_argument("--project", required=True)
     ap.add_argument("--actor", default="harness")
     ap.add_argument("--model")
@@ -349,6 +473,17 @@ def main() -> int:
         return cmd_toolchain_proof(proj)
     if a.command == "start":
         return cmd_start(proj, a.actor, a.model, a.skip_init)
+    if a.command == "pause":
+        if not a.for_id:
+            lib.die("pause needs --for <ESC-/DIS-/artifact id>")
+        return cmd_pause(proj, a.for_id, a.actor)
+    if a.command == "resume":
+        return cmd_resume(proj, a.actor, a.skip_init)
+    if a.command in ("delegate", "collect"):
+        if not a.sprint:
+            lib.die(f"{a.command} needs --sprint <id>")
+        return (cmd_delegate(proj, a.sprint, a.actor, a.hours) if a.command == "delegate"
+                else cmd_collect(proj, a.sprint, a.actor))
     if a.command == "end":
         if not a.note:
             lib.die("end needs --note: what was done, what is next, anything broken")

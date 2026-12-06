@@ -70,7 +70,7 @@ HARNESS_SCRIPTS = re.compile(r"(check_transition|init_project|init_aeom_ledger|a
                              r"build_gate|retrofit_project|report_metrics|build_knowledge_index|"
                              r"lint_frontmatter|check_fixtures|install_workspace|"
                              r"scope_matrix|cold_read|context_pack|findings|defects|knowledge|lane|"
-                             r"knowledge_vcs|starter|check_baseline_coverage)\.py")
+                             r"knowledge_vcs|starter|check_baseline_coverage|stability)\.py")
 # AIP-aeom-core-011: files only the harness scripts write (evidence cannot be hand-authored).
 HARNESS_FILES = {"acceptance_log.jsonl", "build_session.json", OWNER_FILE, "check_timings.jsonl", "flaky_log.jsonl",
                  "sessions.jsonl", "defects.jsonl", "findings.jsonl", "escalations.jsonl", "scope_signoff.json",
@@ -79,16 +79,21 @@ HARNESS_FILES = {"acceptance_log.jsonl", "build_session.json", OWNER_FILE, "chec
                  # parallel implementers: the worktree registry and each worktree's marker (worktree.py)
                  "worktrees.json"}
 WORKTREE_MARKER = ".aeom-worktree.json"
-HEAVY_WRAPPED = re.compile(r"heavy\.py[\"']?\s+run\b")   # heavy.py run -- <cmd>: waits its turn
+# heavy.py run -- <cmd> waits its turn; stability.py takes the same lock around its run
+HEAVY_WRAPPED = re.compile(r"heavy\.py[\"']?\s+run\b|stability\.py[\"']?\s")
 # build bindings: frozen for the length of a build session
 BINDINGS = (".aeom/build.json", ".aeom/external_deps.json", ".aeom/impact.json")
-HARNESS_PREFIXES = ("gate-", "lane-", "toolchain-proof-", "cold-read-")
+HARNESS_PREFIXES = ("gate-", "lane-", "toolchain-proof-", "cold-read-", "stability-")
 COMMIT_VALUE_FLAGS = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--reuse-message",
                       "--reedit-message", "--template", "--author", "--date", "--fixup", "--squash", "--cleanup"}
-WRITE_OPS = re.compile(r"(>|\btee\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
-                       r"\btruncate\b|Set-Content|Add-Content|Out-File|Clear-Content|New-Item|Copy-Item|Move-Item|"
-                       r"Remove-Item|Rename-Item|WriteAll|open\([^)]*['\"][wa]|write_text|json\.dump)", re.I)
-HARMLESS_REDIRECTS = re.compile(r"\d?>&\d|\d?>\s*(/dev/null|\$null|NUL)\b", re.I)
+# A shell redirect is `>`/`>>` at the start of a word (after a space, `(`, or a fd number), never `->`, `=>`, `>=` or
+# a comparison inside code (`x>1`): those made read-only Python one-liners look like writes (probation 2026-12-06).
+# `open(` counts only with a write mode as its second argument, and `json.dump(` only as the call, never `json.dumps`.
+WRITE_OPS = re.compile(r"((?:^|[\s(;&|])\d?>>?(?![=>&])|\btee\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bperl\s+-[a-zA-Z]*i|"
+                       r"\bmv\b|\bcp\b|\brm\b|\btruncate\b|Set-Content|Add-Content|Out-File|Clear-Content|New-Item|"
+                       r"Copy-Item|Move-Item|Remove-Item|Rename-Item|WriteAll|"
+                       r"open\([^,)]*,\s*(?:mode\s*=\s*)?['\"][^'\"]*[wax+]|write_text|write_bytes|json\.dump\()", re.I)
+HARMLESS_REDIRECTS = re.compile(r"\d?>&\d|\d?>>?\s*(/dev/null|\$null|NUL)\b", re.I)
 FM_STATE_RE = re.compile(r"^state:\s*['\"]?([a-z_]+)", re.M)
 FM_ID_RE = re.compile(r"^artifact_id:\s*['\"]?([A-Z]+-[a-z0-9-]+-[0-9]{3,})", re.M)
 FM_TYPE_RE = re.compile(r"^artifact_type:\s*['\"]?([a-z_]+)", re.M)
@@ -450,12 +455,13 @@ def pre_bash(event: dict) -> None:
     why = shell_writes_protected(event, cmd)
     if why:
         return deny(why + " (best-effort match; rephrase if this is a read).")
-    if "ledger.json" in cmd and WRITE_OPS.search(cmd):
+    w = HARMLESS_REDIRECTS.sub(" ", cmd)      # `2>/dev/null` and `2>&1` write nothing
+    if "ledger.json" in cmd and WRITE_OPS.search(w):
         return deny("this command appears to write a ledger.json. Ledgers change only through "
                     "check_transition.py (best-effort match; rephrase if this is a read).")
-    if re.search(r"\.aeom", cmd) and re.search(r"state:", cmd) and WRITE_OPS.search(cmd):
+    if re.search(r"\.aeom", cmd) and re.search(r"state:", cmd) and WRITE_OPS.search(w):
         return deny("this command appears to rewrite an artifact's `state:`. Only check_transition.py moves state.")
-    if re.search(r"acceptance\.json", cmd) and WRITE_OPS.search(cmd):
+    if re.search(r"acceptance\.json", cmd) and WRITE_OPS.search(w):
         return deny("this command appears to write acceptance.json. Use `acceptance.py mark` for verdicts.")
 
 
@@ -516,11 +522,24 @@ def active_projects(event: dict) -> list[Path]:
 
 
 def stop(event: dict) -> None:
+    notes: list[str] = []
     for proj in active_projects(event):
         if owned_elsewhere(proj, event):       # a planning session beside the build is not held to its gate
             continue
         sp = proj / ".aeom" / "build_session.json"
         sess = load_json(sp)
+        d = sess.get("delegated")
+        if d:                                  # a background implementer is mid-edit: the tree is red on purpose
+            try:
+                since = datetime.datetime.fromisoformat(d["at"])
+                age_h = (datetime.datetime.now(datetime.timezone.utc) - since).total_seconds() / 3600
+            except (KeyError, ValueError, TypeError):
+                age_h = 0.0
+            if age_h < float(d.get("hours", 6)):
+                notes.append(f"AEOM: Stop gate deferred for {proj.name}: sprint {d.get('sprint')} is delegated "
+                             f"({age_h:.1f} h of {d.get('hours', 6)}). `build_session.py collect` when it returns; "
+                             f"the gate applies again then.")
+                continue
         stage = build_cfg(proj).get("stop_stage", "fast")
         code, txt = run_script([str(SCRIPTS / "build_gate.py"), "--project", str(proj), "--stage", stage,
                                 "--source", "stop"], 1700)
@@ -546,6 +565,8 @@ def stop(event: dict) -> None:
                     f"AEOM: {proj.name}'s build gate is still RED after {MAX_STOP_BLOCKS} fix attempts. "
                     f"Stopping is allowed only so this can be ESCALATED (governance_rules.json#model_tiering). "
                     f"Evidence: .aeom/evidence/stop-gate-red-{stamp}.json"})
+    if notes:
+        out({"systemMessage": "\n".join(notes)})
 
 
 def main() -> int:

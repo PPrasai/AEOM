@@ -8,7 +8,7 @@ how to read its import graph, which files are tests, and the rules that link a c
 Usage (run from anywhere; paths are relative to the project folder):
     python impact.py select     --project <dir> [--base REF] [--json] [--format list|args] [--no-record]
     python impact.py ci-check   --project <dir> [--sha SHA] [--report FILE --conclusion success|failure]
-    python impact.py triage     --project <dir> --id M-001 --cause missing_link|flaky|spec_interference|environment
+    python impact.py triage     --project <dir> --id M-001 --cause missing_link|flaky|spec_interference|environment|env_timing
                                      --evidence "..." [--fix-commit SHA] --actor <who>
     python impact.py verify-fix --project <dir> --id M-001 --actor <who>
     python impact.py status     --project <dir> [--json]
@@ -38,6 +38,10 @@ triage      every miss gets one cause, with evidence:
               flaky              the test fails without the change (base commit, or passes on a re-run): a defect.
               spec_interference  the test failed because another test left state behind: fix the tests (--fix-commit).
               environment        CI-only difference (OS, fresh database, ports): fix CI (--fix-commit).
+              env_timing         a timing race CI's slower machines expose (the test passes locally): fix the
+                                 test or the app so it waits for proof the app has settled (--fix-commit). The
+                                 fix commit is refused if it adds a sleep, a retry, test.slow or a longer
+                                 timeout (aeom_lib.timing_fix_problems); the adapter is unchanged.
 verify-fix  accepts an adapter change for a missing_link miss only if it is a correct improvement:
               - it does not touch specs, support, widen, ignore, fallback or guards (no widening, no hiding);
               - no new or changed rule names the failed test;
@@ -66,7 +70,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aeom_lib as lib
 
 CONFIG = "impact.json"
-CAUSES = ("missing_link", "flaky", "spec_interference", "environment")
+CAUSES = ("missing_link", "flaky", "spec_interference", "environment", "env_timing")
 STRUCTURAL = ("specs", "support", "widen", "ignore", "fallback", "guards")
 DEFAULT_GUARDS = {"max_rule_spec_share": 0.25, "max_rule_commit_share": 0.5, "replay_commits": 30,
                   "min_replay_commits": 5}
@@ -265,7 +269,7 @@ def load_graph(proj: Path, cfg: dict) -> dict[str, set[str]] | None:
     if not g:
         return None
     cwd = proj / (g.get("cwd") or ".")
-    p = subprocess.run(g["cmd"], shell=True, cwd=str(cwd), capture_output=True, text=True,
+    p = subprocess.run(lib.shell_cmd(g["cmd"]), shell=True, cwd=str(cwd), capture_output=True, text=True,
                        encoding="utf-8", errors="replace", timeout=int(g.get("timeout_s", 300)))
     if p.returncode != 0:
         lib.die(f"graph.cmd failed (exit {p.returncode}): {(p.stderr or p.stdout)[-800:]}")
@@ -538,7 +542,7 @@ def gh_ci(proj: Path, ci: dict, sha: str) -> dict:
 def cmd_ci(proj: Path, ci: dict, sha: str) -> dict:
     """CI systems other than GitHub: ci.status_cmd (with {sha}) prints JSON
     {"state": "pending|missing|done", "conclusion": "success|failure", "url": "...", "report_file": "..."}."""
-    p = subprocess.run(ci["status_cmd"].replace("{sha}", sha), shell=True, cwd=str(proj), capture_output=True,
+    p = subprocess.run(lib.shell_cmd(ci["status_cmd"].replace("{sha}", sha)), shell=True, cwd=str(proj), capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=300)
     if p.returncode != 0:
         return {"state": "missing", "why": (p.stderr or p.stdout).strip()[-300:]}
@@ -709,9 +713,17 @@ def triage(proj: Path, mid: str, cause: str, evidence: str, fix_commit: str | No
         lib.die(f"{mid} is already closed")
     if not evidence.strip():
         lib.die("--evidence is required: say what shows the cause (a run, a re-run, a commit)")
-    if cause in ("spec_interference", "environment"):
+    if cause in ("spec_interference", "environment", "env_timing"):
         if not fix_commit or git(proj, "cat-file", "-e", f"{fix_commit}^{{commit}}") is None:
             lib.die(f"cause {cause} needs --fix-commit: the commit that fixes the tests or CI")
+    if cause == "env_timing":
+        problems, notes = lib.timing_fix_problems(proj, fix_commit)
+        for n in notes:
+            print(f"NOTE: {n}")
+        if problems:
+            lib.die("a timing race is fixed by waiting for proof the app has settled, never by a sleep, a retry or "
+                    "a longer timeout (knowledge/recipes/ui-checks-playwright.md#settled):\n  "
+                    + "\n  ".join(problems))
     rec = {"id": mid, "event": "triage", "at": lib.utc_now(), "cause": cause, "evidence": evidence,
            "actor": actor}
     if fix_commit:
