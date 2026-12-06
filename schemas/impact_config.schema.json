@@ -12,6 +12,10 @@
       "type": "array", "minItems": 1, "items": {"type": "string"},
       "description": "Globs (relative to the project folder) of the test files selection picks from, e.g. tests/e2e/*.spec.ts."
     },
+    "support": {
+      "type": "array", "items": {"type": "string"},
+      "description": "Globs of test helper files (e.g. tests/e2e/support/**). A rule reads a test's text together with the helpers it imports, directly or through other helpers, so a URL kept in a helper counts. Needs the graph to include the tests. Changed only with the owner."
+    },
     "graph": {
       "type": "object", "required": ["cmd"], "additionalProperties": false,
       "description": "A command that prints the import graph as JSON. A test that imports a changed file, directly or not, is picked.",

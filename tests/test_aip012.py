@@ -37,7 +37,8 @@ SPECS = {
     "settings": "test('settings', async ({ page }) => { await page.goto('/settings');\n"
                 "  await expect(page.getByRole('button', { name: 'Save changes' })).toBeVisible(); });",
     "billing": "test('billing', async ({ page }) => { await page.goto('/billing'); });",
-    "profile": "test('profile', async ({ page }) => { await page.goto('/profile'); });",
+    "profile": "import { PROFILE } from './support/urls';\n"
+               "test('profile', async ({ page }) => { await page.goto(PROFILE); });",
     "search": "test('search', async ({ page }) => { await page.goto('/search?q=x'); });",
     "help": "test('help', async ({ page }) => { await page.goto('/help#top'); });",
 }
@@ -45,7 +46,10 @@ EDGES = [["src/app/members/page.tsx", "src/shared/ui/Button.tsx"],
          ["src/app/staff/roles/page.tsx", "src/shared/ui/Text.tsx"],
          ["src/app/settings/page.tsx", "src/shared/ui/Text.tsx"],
          ["src/app/page.tsx", "src/shared/ui/Text.tsx"],
-         ["src/i18n/index.ts", "messages/en.json"]]
+         ["src/i18n/index.ts", "messages/en.json"],
+         ["src/app/members/page.tsx", "src/i18n/index.ts"],
+         ["tests/e2e/profile.spec.ts", "tests/e2e/support/urls.ts"],
+         ["src/worker/run.ts", "src/lib/mail.ts"]]
 
 
 def impact(proj: Path, *args: str) -> subprocess.CompletedProcess:
@@ -82,6 +86,7 @@ def adapter(proj: Path, **over) -> dict:
            "rules": [{"id": "route-url", "kind": "path_token", "why": "a route file is the page its URL opens",
                       "files": "src/app/*page.tsx",
                       "transforms": [["^src/app", ""], ["/page\\.tsx$", ""], ["^page\\.tsx$", ""]]}],
+           "support": ["tests/e2e/support/*"],
            "ignore": ["docs/*", "ci/*"], "fallback": "all",
            "ci": {"provider": "command", "status_cmd": f'"{PY}" ci_status.py {{sha}}'},
            "guards": {"max_rule_spec_share": 0.25, "max_rule_commit_share": 0.5, "replay_commits": 10}}
@@ -95,9 +100,11 @@ def setup(ws: Path) -> tuple[Path, Path]:
     (proj / ".gitignore").write_text(".aeom/\nci/\ne2e_args.json\n")   # the fake CI and the arg recorder
     for n, body in SPECS.items():
         write(proj, f"tests/e2e/{n}.spec.ts", body + "\n")
+    write(proj, "tests/e2e/support/urls.ts", "export const PROFILE = `${BASE}/profile`;\n")
     for a, b in EDGES:
-        write(proj, a, f"import x from '{b}';\n")
-        if not b.endswith(".json"):
+        if not (proj / a).exists():
+            write(proj, a, f"import x from '{b}';\n")
+        if not b.endswith(".json") and not (proj / b).exists():
             write(proj, b, "export default 1;\n")
     write(proj, "messages/en.json", '{\n  "save": "Save changes",\n  "title": "Settings"\n}\n')
     write(proj, "docs/readme.md", "notes\n")
@@ -147,6 +154,22 @@ def selection(ws: Path) -> None:
     check("a changed file nothing accounts for picks every test (an unknown change never selects less)",
           sel["all"] and len(sel["selected"]) == len(SPECS) and sel["unmapped"] == ["src/lib/new_thing.ts"])
     (proj / "src/lib/new_thing.ts").unlink()
+    write(proj, "src/lib/mail.ts", "export default 5;\n")
+    sel = picked(proj)
+    check("a changed file that is in the graph but whose importers reach no test, route or widen path picks every "
+          "test (being in the graph is not being accounted for)",
+          sel["all"] and sel["unmapped"] == ["src/lib/mail.ts"], json.dumps(sel)[:500])
+    git(proj, "checkout", "-q", "--", ".")
+    write(proj, "src/app/profile/page.tsx", "export default 6;\n")
+    sel = picked(proj)
+    check("a route rule finds a URL kept in a helper the test imports (support globs)",
+          list(sel["selected"]) == ["tests/e2e/profile.spec.ts"] and not sel["all"], json.dumps(sel)[:500])
+    (proj / "src/app/profile/page.tsx").unlink()
+    write(proj, "tests/e2e/support/urls.ts", "export const PROFILE = `${BASE}/profile/`;\n")
+    sel = picked(proj)
+    check("a changed helper picks the tests that import it (graph), and nothing else",
+          list(sel["selected"]) == ["tests/e2e/profile.spec.ts"] and not sel["all"], json.dumps(sel)[:500])
+    git(proj, "checkout", "-q", "--", ".")
 
     # the gate: narrowed below done, everything at done
     write(proj, "src/shared/ui/Button.tsx", "export default 4;\n")
