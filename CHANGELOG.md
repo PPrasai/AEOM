@@ -77,6 +77,30 @@ passes every gate: the scripts do not enforce an order, and they never did.
 
 ---
 
+## 2026-12-06 — `board.py snapshot -h` no longer crashes
+
+The help texts of `--stage` and `--pct` (PR #10) held a bare `%`, which argparse reads as a format code, so
+`board.py snapshot -h` stopped with `TypeError: %i format: a real number is required, not dict`. The commands
+themselves always worked; only the help crashed. Found in GymKhata session 5, right after #10 went live.
+
+### What a running build sees
+
+Nothing, except that `board.py snapshot -h` prints its help.
+
+### What planning sees
+
+Nothing.
+
+### What to do now
+
+Nothing. `tests/test_board.py` now runs `-h` for every `board.py` command, so a help text cannot break it again.
+
+### Who is not affected
+
+Everyone who never asked `board.py snapshot` for its help.
+
+---
+
 ## 2026-12-06 — The owner board shows two percentages: the stage and the whole project
 
 A project in its last stage showed 100% on the board while most of the project was still ahead. The one number
