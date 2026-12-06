@@ -73,12 +73,34 @@ contracts list no file in common may run at once, each in its own git worktree.
 ## 2a. Slice close (AIP-aeom-core-011)
 
 1. Run the whole e2e suite once, across every width and locale, then the slower checks. No whole
-   e2e run inside a sprint: sprints run the specs they add or change.
+   e2e run inside a sprint: sprints run the specs they add or change. With `.aeom/impact.json`
+   (§2b) the whole run is CI's: push the committed tree and let the `ci` check take CI's result.
 2. One combined review and one evaluator pass for the slice, on a committed tree.
 3. **Apply findings forward.** `findings.py forward --slice <n>` lists the slice's findings by
    class. On the knowledge-phase model, search the slices not built yet for the same classes and
    fix them in one batched change request per artifact. The next slice should not find them again.
 4. Propose the lessons to the Knowledge Manager (`knowledge.py propose`); fix every flaky check.
+
+## 2b. Test selection and watching CI (AIP-aeom-core-012, projects with `.aeom/impact.json`)
+
+1. **Locally, run what the change can break.** `impact.py select --project <dir>` lists the tests
+   the change reaches, each with its reason (import graph, a rule, a shared path). A check with
+   `"select": "impact"` runs only those; its result is narrowed, never transition evidence. A
+   changed file nothing accounts for selects every test: selection never guesses smaller.
+2. **CI runs everything, once per push.** After every push, `impact.py ci-check --project <dir>`.
+   A check with `"ci": true` takes CI's result for a clean, pushed HEAD at `--stage full` and
+   later. `--stage done` requires it.
+3. **A test CI failed that selection did not pick is a miss.** It turns every gate red. Triage it
+   with one cause and its evidence (`impact.py triage`):
+   - `missing_link`: the change reached the test along a path the adapter does not model. Find
+     that path and describe it as a rule (or fix the graph command), then `impact.py verify-fix`.
+     The fix must be **the link**, not a wider net. verify-fix rejects a change to `specs`,
+     `widen`, `ignore`, `fallback` or `guards`, a rule that names the missed test, a rule that
+     picks too many tests or fires on most commits, and any change that loses an earlier case.
+   - `flaky` (fails without the change too), `spec_interference` (another test left state), or
+     `environment` (a CI-only difference): fix that, not the adapter.
+4. **A CI run with no test report** (a workflow that never started) turns every gate red too.
+   Fix CI first: a red CI on every push is not a test result.
 
 ## 3. Rules the code must follow (each one is a past project's bug)
 

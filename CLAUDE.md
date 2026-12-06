@@ -76,7 +76,8 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 - Every external endpoint needs a real captured fixture (`check_fixtures.py`); never design against a guessed or reconstructed shape.
 - Read the stack packs in `aeom/knowledge/gotchas/` named by the project's `build.json#stack_packs` before writing code. When a discovery freezes with a general lesson, append it to the matching pack.
 - `implementation_complete` / `verification_passed` on a specification need green `build_gate.py` evidence. Projects planned before AIP-007: run `retrofit_project.py` first.
-- The harness self-tests are `python aeom/tests/test_build_loop.py` and `python aeom/tests/test_aip011.py`; run both after any change to `aeom/scripts/` or `aeom/hooks/`.
+- **Test selection (AIP-aeom-core-012, projects with `.aeom/impact.json`):** run locally only the e2e tests the change can break (`impact.py select`, a check with `"select": "impact"`). CI runs everything once per push, and a `"ci": true` check takes CI's result at `--stage full` and later. After every push run `impact.py ci-check`. A test CI failed that selection missed turns every gate red until it is triaged (`impact.py triage`). A `missing_link` is fixed by describing the link as a rule that `impact.py verify-fix` accepts, never by widening (`playbooks/implement.md` §2b).
+- The harness self-tests are `python aeom/tests/test_build_loop.py`, `python aeom/tests/test_aip011.py` and `python aeom/tests/test_aip012.py`; run all three after any change to `aeom/scripts/` or `aeom/hooks/`.
 - Every change to the harness adds an entry to `aeom/CHANGELOG.md` in the same pull request: what a running build sees, what planning sees, what to do now. Running sessions learn of the change from that file.
 
 Scripts require: `pip install pyyaml jsonschema`.
