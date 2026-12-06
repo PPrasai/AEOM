@@ -34,29 +34,44 @@ Found on GymKhata in the first build session that used AIP-012.
      as a miss. On GymKhata both CI failures became misses, although selection over the real range picks
      every spec. Every gate stayed red, and no triage cause fits.
    - Now the range starts at the last green CI commit. Before there is one, it starts where the commit left
-     the remote's default branch (`origin/HEAD`, else `origin/main` or `origin/master`). It is never empty.
-   - With nothing earlier to compare with, a CI failure counts as caught. CI's failure still turns the gate
-     red through the `"ci": true` check.
+     the remote's default branch: `<remote>/HEAD`, else `<remote>/main` or `<remote>/master`, trying the
+     upstream's remote, then `origin`, then the others. A default branch with another name needs
+     `git remote set-head <remote> --auto`.
+   - The range is empty only for a re-run of the last green commit. Nothing changed there, so its failures are
+     misses to triage (usually `flaky`).
+   - With nothing earlier to compare with, failures are listed as `uncompared`: neither caught nor a miss.
+   - `last_green` never moves backwards.
    - A miss records its base as a commit id, not a ref such as `origin/feature` whose meaning moves.
-     `verify-fix` and replay cases re-select over it.
-   - **Existing misses recorded over an empty range** (`changed: []`) are re-checked by the next `ci-check`
-     with the adapter snapshot they were recorded with. One whose test the range picks closes as
-     `not_a_miss`, with the reasons as evidence. One that is still not picked stays open: it is a real miss.
+     `verify-fix` resolves older ref bases. A replay case whose ref no longer resolves is replayed over its
+     parent commit, with a note.
+   - `--sha` is resolved, so a short id and `HEAD` name the same commit (they used to open duplicate misses).
    - The output has a `base:` line naming where the range starts.
+   - **Exit codes:** 0 CI green; 1 a miss or a CI run with no report; 2 CI not finished; **3 (new) CI failed
+     with no miss**. Before, a failed CI with only caught failures exited 0.
+   - **Misses an older harness recorded over an empty range** are re-checked by the next `ci-check`, with the
+     adapter snapshot they were recorded with. One closes as `not_a_miss`, with the reasons as evidence, only
+     when all of these hold:
+     - its record has the old bug's signature: no `base_why`, `changed: []`, and a recorded base that already
+       contained the CI commit;
+     - its snapshot still hashes to its own name;
+     - the range picks its test.
+
+     Anything else stays open for triage.
 2. **ci-check with no `--sha` no longer checks a commit CI never saw.**
    - Before, it read HEAD. After a local commit (an implementer commits often and pushes later), it
      reported "CI has not finished" for that commit forever, and exited 2.
-   - Now it reads HEAD only when a remote branch contains it. Otherwise it reads the newest commit HEAD shares
-     with its upstream, and prints a `note:` line naming both commits.
-   - With no upstream, it still reads HEAD and notes that CI has not run on it.
-   - `--sha` works as before. Gate behaviour does not change: the gate already took CI's result only for a
-     clean, pushed HEAD.
+   - Now it reads HEAD only when a remote branch contains it. Otherwise it reads the newest pushed commit
+     HEAD contains, which works with an upstream and with explicit-refspec pushes, and prints a `note:`
+     naming both.
+   - With no pushed commit in HEAD's history, it reads HEAD and notes that CI has not run on it.
+   - Gate behaviour does not change: the gate takes CI's result only for a clean, pushed HEAD.
 3. **Piped output is UTF-8.**
    - On Windows, Python wrote piped output in cp1252. The hooks, `build_session.py` and agents' shell tools
      read it as UTF-8, so an em dash (byte 0x97) arrived as `�`.
    - Scripts now write UTF-8 when stdout or stderr is not a terminal. A real console keeps its own encoding.
-   - A PowerShell variable that captures harness output may now show `â€”` for an em dash. Read it with
-     `[Console]::OutputEncoding = [Text.Encoding]::UTF8`, or call the script from Git Bash.
+   - A PowerShell variable that captures harness output may now show `ΓÇö` (code page 437) or `â€”`
+     (1252) for an em dash. Read it with `[Console]::OutputEncoding = [Text.Encoding]::UTF8`, or call the
+     script from Git Bash.
 
 ### What planning sees
 
@@ -66,8 +81,10 @@ Nothing.
 
 - Run `impact.py ci-check` once. Misses an older harness recorded over an empty range close as `not_a_miss`
   when the range picks their test. Triage any that stay open as before.
+- Scripts that read `ci-check`'s exit code: 3 now means "CI failed, selection picked the failures"; fix the
+  tests.
 - "After every push run `impact.py ci-check`" still holds. Running it later, after local commits, is now safe too.
-- Self-tests: `test_aip012.py` has 10 new checks (40).
+- Self-tests: `test_aip012.py` has 14 new checks (44).
 
 ---
 

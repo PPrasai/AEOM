@@ -338,15 +338,19 @@ def ci_loop(ws: Path) -> None:
     git(proj, "checkout", "-q", "-b", "side")
     write(proj, "src/app/help/page.tsx", "export default 3;\n")
     side = commit(proj, "side branch, no upstream")
+    git(proj, "push", "-q", "origin", "side:side")             # explicit refspec: no upstream is set
+    write(proj, "src/app/help/page.tsx", "export default 4;\n")
+    local2 = commit(proj, "local after an explicit-refspec push")
     r = impact(proj, "ci-check", "--json")
     out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
-    check("with no upstream ci-check reads HEAD and notes that CI has not run on it",
-          r.returncode == 2 and out.get("sha") == side and "no upstream" in out.get("note", ""),
-          r.stdout + r.stderr)
+    check("with no upstream (pushed by explicit refspec) ci-check reads the newest pushed commit HEAD contains",
+          r.returncode == 2 and out.get("sha") == side and local2[:12] in out.get("note", "")
+          and "origin/side" in out.get("note", ""), r.stdout + r.stderr)
 
     # output through a pipe is UTF-8 even outside Python's UTF-8 mode (Windows: cp1252 turned '—' into U+FFFD)
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
-    p = subprocess.run([PY, "-X", "utf8=0", str(S / "impact.py"), "ci-check", "--project", str(proj)],
+    p = subprocess.run([PY, "-X", "utf8=0", str(S / "impact.py"), "ci-check", "--project", str(proj),
+                        "--sha", "HEAD"],
                        capture_output=True, env=env)
     try:
         text, ok = p.stdout.decode("utf-8"), True
@@ -391,7 +395,7 @@ def first_ci_run(ws: Path) -> None:
     out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
     check("the first CI run on a pushed branch compares from where it left main, not from itself: a failure "
           "the selection picks is caught, not a miss",
-          r.returncode == 0 and out.get("caught") == ["tests/e2e/billing.spec.ts"] and not out.get("misses")
+          r.returncode == 3 and out.get("caught") == ["tests/e2e/billing.spec.ts"] and not out.get("misses")
           and "left origin/main" in out.get("base", ""), r.stdout + r.stderr)
 
     # an unrelated failure is still a miss, and it records the base as a commit, not a ref that moves
@@ -404,15 +408,28 @@ def first_ci_run(ws: Path) -> None:
     impact(proj, "triage", "--id", rec.get("id", "M-001"), "--cause", "flaky", "--evidence", "x", "--actor", "agent")
 
     # a miss an older harness recorded over an empty range is re-checked and closed as not_a_miss
-    snap = a / "impact" / "adapters" / "old.json"
-    snap.write_text((a / "impact.json").read_text())
+    sys.path.insert(0, str(S))
+    import aeom_lib  # noqa: E402
+    snap_cfg = json.loads((a / "impact.json").read_text())
+    snap_name = aeom_lib.canonical_hash(snap_cfg)[:16] + ".json"
+    (a / "impact" / "adapters").mkdir(parents=True, exist_ok=True)
+    (a / "impact" / "adapters" / snap_name).write_text(json.dumps(snap_cfg))
+    bad = dict(snap_cfg, widen=[{"paths": ["src/*"], "specs": ["tests/e2e/*.spec.ts"], "why": "x"}])
+    (a / "impact" / "adapters" / "0000000000000000.json").write_text(json.dumps(bad))
     with (a / "impact" / "misses.jsonl").open("a") as f:
         f.write(json.dumps({"id": "M-009", "event": "open", "at": "2026-12-06T00:00:00+00:00", "sha": sha,
                             "base": "origin/feature", "spec": "tests/e2e/billing.spec.ts", "run": "ci://x",
-                            "changed": [], "adapter": "old.json"}) + "\n")
+                            "changed": [], "adapter": snap_name}) + "\n")
         f.write(json.dumps({"id": "M-010", "event": "open", "at": "2026-12-06T00:00:00+00:00", "sha": sha,
                             "base": "origin/feature", "spec": "tests/e2e/help.spec.ts", "run": "ci://x",
-                            "changed": [], "adapter": "old.json"}) + "\n")
+                            "changed": [], "adapter": snap_name}) + "\n")
+        f.write(json.dumps({"id": "M-011", "event": "open", "at": "2026-12-06T00:00:00+00:00", "sha": sha,
+                            "base": sha, "base_why": "re-run of the last green CI commit: nothing changed",
+                            "spec": "tests/e2e/billing.spec.ts", "run": "ci://x", "changed": [],
+                            "adapter": snap_name}) + "\n")
+        f.write(json.dumps({"id": "M-012", "event": "open", "at": "2026-12-06T00:00:00+00:00", "sha": sha,
+                            "base": "origin/feature", "spec": "tests/e2e/help.spec.ts", "run": "ci://x",
+                            "changed": [], "adapter": "0000000000000000.json"}) + "\n")
     rep = gate(proj, "fast")
     check("before the re-check the empty-range misses turn the gate red", rep["result"] == "red", json.dumps(rep))
     r = impact(proj, "ci-check", "--sha", sha, "--json")
@@ -422,6 +439,10 @@ def first_ci_run(ws: Path) -> None:
           [x["id"] for x in out.get("rechecked", [])] == ["M-009"] and closed.get("M-009", {}).get("cause")
           == "not_a_miss" and "billing" in closed.get("M-009", {}).get("evidence", ""), r.stdout + r.stderr)
     rep = gate(proj, "fast")
+    check("a miss recorded by ci_base over an empty range (a re-run) is never auto-closed", "M-011" not in closed,
+          json.dumps(sorted(closed)))
+    check("a miss whose adapter snapshot was edited (here: widened) is never auto-closed", "M-012" not in closed,
+          json.dumps(sorted(closed)))
     check("an empty-range miss the range does not pick stays open (a real miss)", "M-010" not in closed
           and rep["result"] == "red" and any("M-010" in p for p in rep["problems"])
           and not any("M-009" in p for p in rep["problems"]), json.dumps(rep["problems"]))
@@ -441,9 +462,32 @@ def first_ci_run(ws: Path) -> None:
     ci_result(lone, lsha, "failure", ["tests/e2e/help.spec.ts"])
     r = impact(lone, "ci-check", "--sha", lsha, "--json")
     out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
-    check("with no earlier commit to compare with, a CI failure is caught, not a miss",
-          r.returncode == 0 and out.get("caught") == ["tests/e2e/help.spec.ts"] and not out.get("misses")
-          and "no earlier commit" in out.get("base", ""), r.stdout + r.stderr)
+    check("with no earlier commit to compare with, a CI failure is 'uncompared' (not caught, not a miss) and "
+          "ci-check exits non-zero", r.returncode == 3 and out.get("uncompared") == ["tests/e2e/help.spec.ts"]
+          and not out.get("caught") and not out.get("misses") and "no earlier commit" in out.get("base", ""),
+          r.stdout + r.stderr)
+
+    # a failing re-run of the last green commit compares nothing: a miss to triage (usually flaky), not caught
+    ci_result(lone, lsha, "success", [])
+    impact(lone, "ci-check", "--sha", lsha)
+    ci_result(lone, lsha, "failure", ["tests/e2e/help.spec.ts"])
+    r = impact(lone, "ci-check", "--sha", lsha, "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    check("a failing re-run of the last green commit is a miss to triage",
+          r.returncode == 1 and [m["spec"] for m in out.get("misses", [])] == ["tests/e2e/help.spec.ts"],
+          r.stdout + r.stderr)
+
+    # --sha is resolved: a short sha and HEAD name the same commit (one miss, not two)
+    write(lone, "src/app/help/page.tsx", "export default 5;\n")
+    s2 = commit(lone, "second")
+    ci_result(lone, s2, "failure", ["tests/e2e/notes.spec.ts"])
+    impact(lone, "ci-check", "--sha", s2[:8])
+    impact(lone, "ci-check", "--sha", "HEAD")
+    opened = [e for e in t_jsonl(lone / ".aeom" / "impact" / "misses.jsonl") if e.get("event") == "open"
+              and e.get("spec") == "tests/e2e/notes.spec.ts"]
+    st = json.loads((lone / ".aeom" / "impact" / "ci_state.json").read_text())
+    check("--sha is resolved to the full commit id: one miss for one commit, state holds ids",
+          len(opened) == 1 and opened[0]["sha"] == s2 and st.get("last_checked") == s2, json.dumps(opened))
 
 
 def t_jsonl(p: Path) -> list[dict]:
