@@ -17,6 +17,32 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-06 — The owner board shows two percentages: the stage and the whole project
+
+A project in its last stage showed 100% on the board while most of the project was still ahead. The one number
+was the current stage's; there is now a second, for the project.
+
+### What a running build sees
+
+Nothing changes until your next `board.py snapshot`. Old snapshots still render (the page works out the project %
+from their roadmap). No instructions changed.
+
+### What planning sees
+
+Nothing.
+
+### What to do now
+
+1. Pass `--stage "<name>"` with `--pct` in `board.py snapshot`: `--pct` is the stage's progress, not the project's.
+2. Give each roadmap item a fair `--weight` with `board.py roadmap` (default 1; hotfixes and setup stages 0). The
+   snapshot computes `project_pct` from them (done = 100); the page shows both figures.
+
+### Who is not affected
+
+Projects without a roadmap: they show the stage % only.
+
+---
+
 ## 2026-12-06 — The owner board: status and instructions on one private page (instructions changed)
 
 The owner asked for one place to see every project's work in progress, elapsed time, ETA and roadmap, and to

@@ -77,6 +77,23 @@ def main() -> int:
         r = run("board.py", "snapshot", "--project", str(proj), "--pct", "140")
         check("snapshot: a % outside 0..100 is refused", r.returncode != 0)
 
+        def snap(*extra: str) -> dict:
+            return json.loads(run("board.py", "snapshot", "--project", str(proj), *extra).stdout)["data"]
+        snap("--stage", "Slice 1")
+        check("snapshot: the stage name is kept across snapshots", snap()["estimate"].get("stage") == "Slice 1")
+        d = snap()
+        check("project_pct: weight 1 each, S0 done = 100, S1 40 -> 70", d.get("project_pct") == 70.0, str(d.get("project_pct")))
+        r = run("board.py", "roadmap", "--project", str(proj), "--id", "S1", "--weight", "-1")
+        check("roadmap: a negative weight is refused", r.returncode != 0, r.stdout + r.stderr)
+        run("board.py", "roadmap", "--project", str(proj), "--id", "S0", "--weight", "3")
+        check("project_pct: weights count (3 x 100, 1 x 40 -> 85)", snap().get("project_pct") == 85.0)
+        run("board.py", "roadmap", "--project", str(proj), "--id", "S0", "--weight", "0")
+        check("project_pct: weight 0 is not counted (only S1 -> 40)", snap().get("project_pct") == 40.0)
+        run("board.py", "roadmap", "--project", str(proj), "--id", "S1", "--weight", "0")
+        check("project_pct: all weights 0 -> null", snap().get("project_pct") is None)
+        run("board.py", "roadmap", "--project", str(proj), "--id", "S0", "--weight", "1")
+        run("board.py", "roadmap", "--project", str(proj), "--id", "S1", "--weight", "1")
+
         r = run("board.py", "due", "--project", str(proj))
         check("due: no board configured, nothing is due", r.returncode == 0, r.stdout)
         cfg.write_text(json.dumps({"slug": "board-slug", "poll_minutes": 30}))
