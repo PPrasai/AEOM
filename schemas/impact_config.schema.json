@@ -12,6 +12,10 @@
       "type": "array", "minItems": 1, "items": {"type": "string"},
       "description": "Globs (relative to the project folder) of the test files selection picks from, e.g. tests/e2e/*.spec.ts."
     },
+    "support": {
+      "type": "array", "items": {"type": "string"},
+      "description": "Globs of test helper files (e.g. tests/e2e/support/**). A rule reads a test's text together with the helpers it imports, directly or through other helpers, so a URL kept in a helper counts. Needs the graph to include the tests. Changed only with the owner."
+    },
     "graph": {
       "type": "object", "required": ["cmd"], "additionalProperties": false,
       "description": "A command that prints the import graph as JSON. A test that imports a changed file, directly or not, is picked.",
@@ -21,6 +25,7 @@
                    "description": "depcruise: dependency-cruiser --output-type json. edges: {\"edges\": [[importer, imported], ...]}."},
         "cwd": {"type": "string"},
         "prefix": {"type": "string", "description": "Prepended to graph paths to make them project-relative."},
+        "exclude": {"type": "array", "items": {"type": "string"}, "description": "Globs of files left out of the graph because a rule models their effect more precisely (e.g. a message catalogue every page imports, linked to tests by the texts that changed). An excluded file must still be read by a rule or ignored, or a change to it picks every test. Changed only with the owner."},
         "timeout_s": {"type": "integer", "minimum": 1}
       }
     },

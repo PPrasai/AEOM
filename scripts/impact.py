@@ -16,8 +16,10 @@ Usage (run from anywhere; paths are relative to the project folder):
 select      changed files since --base (default: the upstream of the branch, else HEAD) plus the working tree
             and untracked files. Tests are picked by (1) the import graph: a test that imports, directly or not,
             a changed file; (2) the rules; (3) `widen` entries for shared paths; (4) `fallback`: a changed file
-            that no graph node, rule, widen entry or `ignore` glob accounts for selects every test (`all`), so an
-            unknown change never selects less. Each picked test carries its reasons.
+            that nothing accounts for (see below) and no `ignore` glob covers selects every test (`all`), so an
+            unknown change never selects less. Each picked test carries its reasons. A file counts as accounted for
+            only when it, or a file that imports it, is a test, a file a rule reads or a widen path; being in the
+            graph is not enough. Rules read a test's text together with the helpers it imports (`support` globs).
 ci-check    reads the CI result of a commit (GitHub through `gh`, or a report file for other CI systems), and
             compares the failed tests with what `select` picks for the commits since the last green CI run.
             A failed test that was not picked is a MISS, recorded open in .aeom/impact/misses.jsonl. A CI run that
@@ -29,7 +31,7 @@ triage      every miss gets one cause, with evidence:
               spec_interference  the test failed because another test left state behind: fix the tests (--fix-commit).
               environment        CI-only difference (OS, fresh database, ports): fix CI (--fix-commit).
 verify-fix  accepts an adapter change for a missing_link miss only if it is a correct improvement:
-              - it does not touch specs, widen, ignore, fallback or guards (no widening, no hiding);
+              - it does not touch specs, support, widen, ignore, fallback or guards (no widening, no hiding);
               - no new or changed rule names the failed test;
               - re-selecting the miss commit now picks the test, for a reason the change added;
               - replaying recent commits, each new or changed rule stays narrow (guards.max_rule_spec_share of
@@ -57,7 +59,7 @@ import aeom_lib as lib
 
 CONFIG = "impact.json"
 CAUSES = ("missing_link", "flaky", "spec_interference", "environment")
-STRUCTURAL = ("specs", "widen", "ignore", "fallback", "guards")
+STRUCTURAL = ("specs", "support", "widen", "ignore", "fallback", "guards")
 DEFAULT_GUARDS = {"max_rule_spec_share": 0.25, "max_rule_commit_share": 0.5, "replay_commits": 30,
                   "min_replay_commits": 5}
 
@@ -169,6 +171,9 @@ def load_graph(proj: Path, cfg: dict) -> dict[str, set[str]] | None:
         for a, b in data.get("edges", []):
             rev.setdefault(norm(b), set()).add(norm(a))
             rev.setdefault(norm(a), set())
+    out = g.get("exclude")          # files whose effect a rule models better than their importers do
+    if out:
+        rev = {f: {i for i in imp if not match(i, out)} for f, imp in rev.items() if not match(f, out)}
     return rev
 
 
@@ -185,9 +190,43 @@ def dependents(rev: dict[str, set[str]] | None, changed: list[str]) -> set[str]:
     return seen
 
 
+def helpers(rev: dict[str, set[str]] | None, spec: str, globs) -> list[str]:
+    """The test helpers (files matching the `support` globs) a test imports, directly or through other helpers:
+    their text counts as the test's own when rules look for a URL or a text in it."""
+    if rev is None or not globs:
+        return []
+    fwd = _forward(rev)
+    seen, todo = set(), [spec]
+    while todo:
+        for d in fwd.get(todo.pop(), ()):
+            if d not in seen and match(d, globs):
+                seen.add(d)
+                todo.append(d)
+    return sorted(seen)
+
+
+_FWD: dict[int, tuple[dict, dict[str, set[str]]]] = {}
+
+
+def _forward(rev: dict[str, set[str]]) -> dict[str, set[str]]:
+    """The forward graph {file: files it imports}, built once per reverse graph."""
+    hit = _FWD.get(id(rev))
+    if hit is None or hit[0] is not rev:
+        fwd: dict[str, set[str]] = {}
+        for b, importers in rev.items():
+            for a in importers:
+                fwd.setdefault(a, set()).add(b)
+        _FWD.clear()
+        _FWD[id(rev)] = hit = (rev, fwd)
+    return hit[1]
+
+
 # --------------------------------------------------------------------------- rules
 
 PARAM_DEFAULT = r"\[[^\]]+\]"
+# A URL starts right after a string quote, a template interpolation (`${base}/x`) or a host (`//host:port/x`), never
+# inside a comment (`// note`) or a regex literal (`/dig/`); it ends at the string end, a query or a fragment.
+URL_START = r"(?:[\"'`}]|//[\w.-]+(?::\d+)?)"
 URL_END = r"(?=[\"'`?#\s)]|/[\"'`?#\s)]|$)"
 
 
@@ -202,7 +241,7 @@ def path_token_regex(rule: dict, f: str) -> re.Pattern | None:
                    for p in parts if p)
     if not body:
         body = "/"
-    return re.compile(r"(?<![\w/.-])" + body + URL_END)
+    return re.compile(URL_START + body + URL_END)
 
 
 def apply_rules(proj: Path, cfg: dict, changed: dict[str, list[str]], affected: set[str], specs: list[str],
@@ -269,21 +308,16 @@ def select(proj: Path, cfg: dict, base: str, head_ref: str | None = None, *,
     if not graph_loaded:
         rev = load_graph(proj, cfg)
     affected = dependents(rev, list(changed))
-    texts = {s: read(proj, s) for s in specs}
+    texts = {s: read(proj, s) + "".join("\n" + read(proj, h) for h in helpers(rev, s, cfg.get("support")))
+             for s in specs}
     picked: dict[str, list[dict]] = {}
 
-    reach: dict[str, set[str]] = {}
+    reach = {c: dependents(rev, [c]) for c in changed}
     for s in specs:                                   # (1) the import graph, and a changed test itself
         if s in changed:
             picked.setdefault(s, []).append({"rule": "changed", "trigger": s, "via": "the test changed"})
         elif s in affected:
-            trigger = "?"
-            for c in changed:
-                if c not in reach:
-                    reach[c] = dependents(rev, [c])
-                if s in reach[c]:
-                    trigger = c
-                    break
+            trigger = next((c for c in changed if s in reach[c]), "?")
             picked.setdefault(s, []).append({"rule": "graph", "trigger": trigger, "via": "imports"})
     for s, rs in apply_rules(proj, cfg, changed, affected, specs, texts).items():     # (2) rules
         picked.setdefault(s, []).extend(rs)
@@ -294,13 +328,14 @@ def select(proj: Path, cfg: dict, base: str, head_ref: str | None = None, *,
                 if match(s, w["specs"]):
                     picked.setdefault(s, []).append({"rule": "widen", "trigger": hits[0], "via": w.get("why", "")})
 
-    rule_files = [r["files"] for r in cfg.get("rules", []) if "files" in r]
-    nodes = set(rev) if rev is not None else set()
+    # A changed file is accounted for when it, or a file that imports it, is something the adapter models: a test,
+    # a file a rule reads, a widen path. Being in the graph alone says nothing: a file whose importers reach none
+    # of those (a module wired up outside the import graph) would otherwise select no test at all.
+    modelled = [r["files"] for r in cfg.get("rules", []) if "files" in r] + [w["paths"] for w in cfg.get("widen", [])]
+    spec_set = set(specs)
     unmapped = [c for c in changed
                 if not match(c, cfg.get("ignore", []))
-                and c not in nodes and c not in specs
-                and not any(match(c, g) for g in rule_files)
-                and not any(match(c, w["paths"]) for w in cfg.get("widen", []))]
+                and not any(f in spec_set or any(match(f, g) for g in modelled) for f in reach[c])]
     everything = bool(unmapped) and cfg.get("fallback", "all") == "all"
     if everything:                                    # (4) an unknown change never selects less
         for s in specs:
@@ -542,6 +577,8 @@ def verify_fix(proj: Path, cfg: dict, mid: str, actor: str) -> dict:
         if lib.canonical_hash(old.get(k)) != lib.canonical_hash(cfg.get(k)):
             rep["problems"].append(f"'{k}' changed: a fix may only add or refine rules (or the graph), never "
                                    f"widen, hide or relax the guards — that needs the owner, outside a fix")
+    if lib.canonical_hash((old.get("graph") or {}).get("exclude")) != lib.canonical_hash((cfg.get("graph") or {}).get("exclude")):
+        rep["problems"].append("'graph.exclude' changed: leaving files out of the graph needs the owner, outside a fix")
     o, n = _rule_map(old), _rule_map(cfg)
     changed_rules = sorted(r for r in n if o.get(r) != n[r])
     graph_changed = lib.canonical_hash(old.get("graph")) != lib.canonical_hash(cfg.get("graph"))

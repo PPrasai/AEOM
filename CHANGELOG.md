@@ -17,6 +17,43 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-06 — AIP-aeom-core-012 fix: accounting, helpers, URL boundaries and graph.exclude
+
+Found while adopting AIP-012 on GymKhata, before any project used it.
+
+### Who is affected
+
+Only projects with `.aeom/impact.json`. None existed when this merged.
+
+### What a running build sees
+
+1. **Selection is safer.** A changed file used to count as accounted for as soon as it appeared in the import
+   graph. Now it counts only when the file itself, or a file that imports it, is something the adapter
+   models: a test, a file a rule reads, or a widen path. Otherwise it picks every test. Example: GymKhata's
+   `src/shared/kernel/permissions.ts` reaches no page through imports, so it used to pick no test at all.
+2. **Helpers count as part of the test.** The new `support` globs in `.aeom/impact.json`
+   (e.g. `tests/e2e/support/**`): a rule reads a test's text together with the helpers it imports. A URL
+   kept in a helper constant (`goto(ME)`) is found. This needs the graph command to include the tests.
+3. **A URL starts after a quote, a `${…}` or a host.** `path_token` used to accept any `/` not preceded by a
+   word character, so the root URL `/` matched comments (`// see /`) and regex literals (`/dig/`). On
+   GymKhata the home page picked every spec.
+4. **`graph.exclude`.** These are files left out of the graph because a rule models their effect better. On
+   GymKhata, every page imports the message catalogue, so any text change picked every page. With
+   `exclude: ["messages/*"]` the `diff_tokens` rule picks only the tests that contain a changed text.
+5. `verify-fix` treats `support` and `graph.exclude` like `widen`: only the owner changes them.
+
+On GymKhata's last 15 commits, a sprint commit now picks 12 to 18 of 40 specs instead of all 40.
+
+### What planning sees
+
+Nothing.
+
+### What to do now
+
+Adapters: add `support` when tests keep URLs or texts in helpers, and include the test folder in `graph.cmd`.
+
+---
+
 ## 2026-12-06 — AIP-aeom-core-012: test selection by blast radius, CI watching, adapter fixes that must be correct
 
 Proposal `.aeom/proposals/AIP-aeom-core-012-test-impact-selection.md` (draft, for the owner's review).
