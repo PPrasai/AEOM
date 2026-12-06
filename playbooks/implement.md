@@ -67,8 +67,32 @@ capability's commit in its own worktree while the implementer starts the next ca
 lane goes to the top of the implementer's queue. A capability that depends on a red one waits.
 The capability closes with `build_gate.py --stage capability --lane-evidence <file>`.
 
-**Two implementers (off by default).** With `build.json#parallel_sprints`, two sprints whose
-contracts list no file in common may run at once, each in its own git worktree.
+**Two implementers (off by default; a trial since 2026-12-06).** With `build.json#parallel_sprints`,
+two sprints whose contracts list no file in common may run at once, each in its own git worktree.
+The orchestrator (knowledge-phase model) does the following; the implementers only write code.
+
+1. **Split by file.** Give each file exactly one owner. A file both sprints need (a shared type, a
+   message catalogue, a migration index) goes to one sprint, or to a short sprint before both.
+2. **Open a worktree per sprint:** `worktree.py open --project <dir> --sprint <id> --owns "<globs>"`.
+   It refuses globs another open sprint owns and more sprints than `build.json#worktrees.max`. It
+   prints the slot's environment (`build.json#worktrees.env`, `{slot}` = 1, 2, …): separate ports
+   and test databases. Every command in the worktree runs with it (`worktree.py env`).
+3. **Brief each implementer** with the worktree path, its environment, its owned globs and its
+   context pack. In the worktree the hooks apply the project's rules: locked paths stay locked, a
+   file another sprint owns is denied, and the post-edit fast checks run in that worktree.
+4. **Heavy runs take turns.** e2e, docker builds and full gates run one at a time on the machine,
+   across projects: `heavy.py run --label <what> -- <command>` waits its turn. `build_gate.py`
+   takes the same lock for the groups in `build.json#heavy.groups`; during a build the hook denies a
+   command matching `build.json#heavy.patterns` that does not go through `heavy.py run`.
+5. **Findings and defects** keep their ids under a lock (`findings.py`, `defects.py`): two agents
+   may log at once. A markdown log the implementers share (such as a findings table) is written by
+   the orchestrator alone, from the implementers' reports.
+6. **Merge, then close.** The orchestrator merges each finished `sprint/<id>` branch into the
+   build branch, runs the sprint's checks on the merged tree, and then `worktree.py close`. It
+   refuses uncommitted work or an unmerged branch unless `--discard`.
+7. **Measure.** Record the wall-clock time of the parallel sprints against comparable single
+   sprints, and the time lost to merges, waits for the heavy lock (`heavy_wait_s` in gate
+   reports) and rework. Turn the switch off if it does not pay.
 
 ## 2a. Slice close (AIP-aeom-core-011)
 

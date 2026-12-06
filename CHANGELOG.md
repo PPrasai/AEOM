@@ -17,6 +17,70 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-06 — Parallel implementers: sprint worktrees, a machine-wide heavy-run lock, ids under a lock (instructions changed)
+
+A trial of two implementers at once (the owner's question: does a team of implementers led by one orchestrator
+build faster?). Before, `build.json#parallel_sprints` existed but nothing made it safe. A git worktree has no
+`.aeom/` (it is git-ignored), so no hook applied there. Both implementers shared one test database and one set of
+ports. Two e2e runs at once could run the machine out of memory. Two agents logging a finding at the same moment
+could get the same id. Re-read `aeom/CLAUDE.md`: two Planning-gates lines changed.
+
+### Who is affected
+
+- Item 1: every project. Item 2: every machine, whether or not a project opts in. Items 3 and 4: only a project
+  whose `build.json` turns on `parallel_sprints` (the owner's change, between build sessions).
+
+### What a running build sees
+
+1. **Ids under a lock.** `findings.py add`, `findings.py escalate`, `defects.py add` and the misses `impact.py
+   ci-check` opens now take a lock file beside their log (`<log>.lock`) while they choose the next id. A lock
+   left by a process that is gone, or older than 5 minutes, is taken over. Nothing to do.
+2. **One heavy run at a time on this machine: `scripts/heavy.py`.**
+   - `heavy.py run [--label e2e] -- <command>` waits for the workspace-wide lock
+     (`<workspace>/.aeom-locks/heavy.json`), runs the command, frees the lock and exits with the command's code.
+     A run inside a run does not wait for itself. A lock whose holder process is gone is taken over.
+   - `heavy.py status` names who holds it.
+   - `build_gate.py` takes the lock around each check of a group named in `build.json#heavy.groups` (or a check
+     with `"heavy": true`). It records `heavy_wait_s`. A check that cannot get the lock within
+     `build.json#heavy.wait_max_s` (default 1200) is red with `heavy_busy` and names the holder; it did not run.
+   - During a build session, the hook denies a shell command that contains one of `build.json#heavy.patterns`
+     unless it runs through `heavy.py run`.
+   - Without `build.json#heavy`, nothing is wrapped or denied: use `heavy.py run` by hand for e2e and docker.
+3. **Sprint worktrees: `scripts/worktree.py open|env|list|close`** (needs `build.json#parallel_sprints`).
+   - `open --sprint <id> --owns "<globs>"` creates branch `sprint/<id>` and a worktree outside the project
+     (default `<workspace>/.aeom-worktrees/<project>/<id>`, or `build.json#worktrees.dir`). It refuses globs
+     another open sprint owns and more than `build.json#worktrees.max` (default 2) at once. It runs
+     `build.json#worktrees.init` with the slot's environment: `build.json#worktrees.env`, where `{slot}` becomes
+     1, 2, … (ports, test database names).
+   - The worktree holds `.aeom-worktree.json` (kept out of git): it names the project, sprint, slot, owned globs
+     and environment. The hooks read it. In a worktree the project's locked paths stay locked, a file another
+     sprint owns is denied, the marker itself is denied to the edit tools, and the post-edit fast checks run in
+     the worktree with its environment.
+   - `build_gate.py --worktree <path>` runs the gate in a sprint worktree with its slot's environment. Its
+     impact selection compares the worktree's own commits.
+   - `close` refuses uncommitted work or a branch the build branch has not merged, unless `--discard`. It runs
+     `build.json#worktrees.teardown`, removes the worktree and deletes the branch.
+   - The registry `.aeom/worktrees.json` is written only by `worktree.py`; the hooks deny it to agents.
+4. **How to run two implementers:** `playbooks/implement.md`, "Two implementers": split by file, one worktree per
+   sprint, brief each with its path, environment and owned globs, the orchestrator merges and then closes, and
+   measure the wall-clock time against single sprints.
+
+### What planning sees
+
+- `schemas/build_config.schema.json` gains `worktrees` and `heavy`, and a per-check `heavy`.
+- `governance_rules.json#switches.per_project_build_json.parallel_sprints` names them.
+
+### What to do now
+
+- A build with `parallel_sprints` off: nothing, except using `heavy.py run` for e2e and docker by hand if you
+  want the machine-wide turn-taking now.
+- To try two implementers: the owner adds `parallel_sprints: true`, `worktrees` and `heavy` to `build.json`
+  between sessions. Check the project's test database and ports can be set from the environment first.
+- Agents in a sibling worktree that `worktree.py` did not open (no `.aeom-worktree.json`) are still outside the
+  hooks.
+
+---
+
 ## 2026-12-06 — Review fixes: gate evidence bound to the code; hooks cover PowerShell and the CI loop; selection after a push (instructions changed)
 
 From the Fable review of the whole harness (2026-12-06). Re-read `aeom/CLAUDE.md`: two Build-loop rules changed.

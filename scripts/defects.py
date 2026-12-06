@@ -91,11 +91,13 @@ def main() -> int:
     if a.command == "add":
         if not (a.severity and a.title and a.clause and a.repro and a.evidence and a.actor):
             lib.die("add needs --severity, --title, --clause, --repro, --evidence and --actor")
-        did = f"DEF-{len(all_defects(proj)) + 1:03d}"
-        lib.append_jsonl(log_path(proj), {
-            "event": "open", "id": did, "ts": lib.utc_now(), "severity": a.severity, "title": a.title,
-            "clause": a.clause, "repro": a.repro, "evidence": _evidence(proj, a.evidence), "actor": a.actor,
-            "capability": a.capability, "item": a.item, "found_by": a.found_by, "change_class": a.change_class})
+        ev = _evidence(proj, a.evidence)
+        with lib.file_lock(log_path(proj)):         # parallel implementers: one id per defect
+            did = f"DEF-{len(all_defects(proj)) + 1:03d}"
+            lib.append_jsonl(log_path(proj), {
+                "event": "open", "id": did, "ts": lib.utc_now(), "severity": a.severity, "title": a.title,
+                "clause": a.clause, "repro": a.repro, "evidence": ev, "actor": a.actor,
+                "capability": a.capability, "item": a.item, "found_by": a.found_by, "change_class": a.change_class})
         print(f"OK: {did} opened ({a.severity}): {a.title}")
         if a.severity == "blocker":
             print("BLOCKER: every gate stage is red until it is resolved. Stop the build and tell the owner now.")

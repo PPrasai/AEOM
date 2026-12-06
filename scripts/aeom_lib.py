@@ -166,6 +166,85 @@ def find_project_dir(start: Path) -> Path | None:
     return None
 
 
+WORKTREE_MARKER = ".aeom-worktree.json"   # at the root of a sprint worktree (worktree.py), pointing at its project
+
+
+def worktree_of(start: Path) -> tuple[dict, Path] | None:
+    """(marker, worktree root) when start lies in a sprint worktree that worktree.py opened, else None. A worktree
+    has no .aeom/ of its own (it is git-ignored): the marker names the project whose rules apply there."""
+    p = Path(start).resolve()
+    for parent in [p] + list(p.parents):
+        m = parent / WORKTREE_MARKER
+        if m.is_file():
+            try:
+                return json.loads(m.read_text(encoding="utf-8")), parent
+            except ValueError:
+                return None
+    return None
+
+
+def pid_alive(pid: int) -> bool:
+    """True when a process with this id runs. Never signals it (os.kill on Windows would end it)."""
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x1000, False, int(pid))        # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = k.GetExitCodeProcess(h, ctypes.byref(code))
+        k.CloseHandle(h)
+        return bool(ok) and code.value == 259              # STILL_ACTIVE
+    import os
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class file_lock:
+    """Exclusive lock beside path (path.lock), for the read-then-append of an id in an append-only log: two
+    agents adding at once must not get the same id. A lock whose holder is gone, or older than stale_s, is
+    taken over."""
+
+    def __init__(self, path: Path, timeout_s: float = 120, stale_s: float = 300):
+        self.lock = Path(str(path) + ".lock")
+        self.timeout_s, self.stale_s = timeout_s, stale_s
+
+    def __enter__(self):
+        import os
+        import time
+        self.lock.parent.mkdir(parents=True, exist_ok=True)
+        t0 = time.time()
+        while True:
+            try:
+                fd = os.open(self.lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, str(os.getpid()).encode())
+                os.close(fd)
+                return self
+            except FileExistsError:
+                try:
+                    holder = int(self.lock.read_text() or 0)
+                    age = time.time() - self.lock.stat().st_mtime
+                except (OSError, ValueError):
+                    holder, age = 0, 0.0
+                if (holder and not pid_alive(holder)) or age > self.stale_s:
+                    self.lock.unlink(missing_ok=True)
+                    continue
+                if time.time() - t0 > self.timeout_s:
+                    die(f"could not lock {self.lock} within {self.timeout_s:.0f}s (held by pid {holder})")
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        self.lock.unlink(missing_ok=True)
+        return False
+
+
 def latest_states(entries: list[dict]) -> dict[str, str]:
     out: dict[str, str] = {}
     for e in entries:

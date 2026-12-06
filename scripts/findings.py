@@ -116,13 +116,14 @@ def main() -> int:
         if a.irreversible:
             lib.die("an irreversible decision is not a finding: stop and escalate (findings.py escalate) or log a "
                     "Discovery — governance_rules.json#decision_rights")
-        n = max([int(r["id"].split("-")[1]) for r in findings(proj)] + legacy_ids(proj) + [0]) + 1
-        rec = {"event": "add", "id": f"IF-{n:03d}", "ts": lib.utc_now(), "slice": str(a.slice_name),
-               "sprint": a.sprint, "where": a.where, "finding": a.finding, "decision": a.decision,
-               "root_cause": a.root_cause, "actor": a.actor}
-        if a.matches_entry:
-            rec["matches_entry"] = a.matches_entry
-        lib.append_jsonl(proj / ".aeom" / "findings.jsonl", rec)
+        with lib.file_lock(proj / ".aeom" / "findings.jsonl"):     # parallel implementers: one id per finding
+            n = max([int(r["id"].split("-")[1]) for r in findings(proj)] + legacy_ids(proj) + [0]) + 1
+            rec = {"event": "add", "id": f"IF-{n:03d}", "ts": lib.utc_now(), "slice": str(a.slice_name),
+                   "sprint": a.sprint, "where": a.where, "finding": a.finding, "decision": a.decision,
+                   "root_cause": a.root_cause, "actor": a.actor}
+            if a.matches_entry:
+                rec["matches_entry"] = a.matches_entry
+            lib.append_jsonl(proj / ".aeom" / "findings.jsonl", rec)
         print(f"OK: {rec['id']} logged ({a.root_cause})")
         if a.matches_entry:
             print(f"REPEAT: {a.matches_entry} already described this. Tell the Knowledge Manager the pack missed it.")
@@ -170,10 +171,11 @@ def main() -> int:
             lib.die("escalate needs --decision-type, --question and --actor")
         if types and a.decision_type not in types:
             lib.die(f"--decision-type must be one of {types} (governance_rules.json#decision_rights)")
-        n = len(escalations(proj)) + 1
-        lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", {
-            "event": "raise", "id": f"ESC-{n:03d}", "ts": lib.utc_now(), "decision_type": a.decision_type,
-            "question": a.question, "actor": a.actor})
+        with lib.file_lock(proj / ".aeom" / "escalations.jsonl"):
+            n = len(escalations(proj)) + 1
+            lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", {
+                "event": "raise", "id": f"ESC-{n:03d}", "ts": lib.utc_now(), "decision_type": a.decision_type,
+                "question": a.question, "actor": a.actor})
         print(f"OK: ESC-{n:03d} raised ({a.decision_type}). This decision is the owner's: ask, and wait for the answer.")
         return 0
 
