@@ -96,22 +96,44 @@ def check_gate_evidence(art_path: Path, fm: dict, trigger: str, evidence: list[s
     if lib.load_build_config(proj) is None:
         lib.die(f"'{trigger}' now requires build_gate evidence, and this project has no .aeom/build.json — "
                 f"run aeom/scripts/retrofit_project.py and complete the build binding (AIP-aeom-core-007)")
+    ev_dir = (proj / ".aeom" / "evidence").resolve()
+    cfg = lib.load_build_config(proj) or {}
+    now_tree: list[str | None] = []           # computed once, on the first report that needs it
+    why: list[str] = []
     for ev in evidence:
         p = Path(ev)
         if not p.is_absolute():
             p = proj / ev
-        if p.name.startswith("gate-") and p.suffix == ".json" and p.exists():
-            try:
-                rep = lib.load_json(p)
-            except ValueError:
-                continue
-            # AIP-aeom-core-011: a partial (--only-failed, --checks) or narrowed (capability_cmd) run proves less
-            if rep.get("result") == "green" and rep.get("stage") in stages \
-                    and not rep.get("partial") and not rep.get("narrowed"):
-                return
+        if not (p.name.startswith("gate-") and p.suffix == ".json" and p.exists()):
+            continue
+        if p.resolve().parent != ev_dir:     # build_gate.py saves only here; a report elsewhere is hand-made
+            why.append(f"{ev}: not in {proj.name}/.aeom/evidence/, where build_gate.py saves its reports")
+            continue
+        try:
+            rep = lib.load_json(p)
+        except ValueError:
+            continue
+        # AIP-aeom-core-011: a partial (--only-failed, --checks) or narrowed (capability_cmd) run proves less
+        if not (rep.get("result") == "green" and rep.get("stage") in stages
+                and not rep.get("partial") and not rep.get("narrowed")):
+            continue
+        if rep.get("project") != proj.name:
+            why.append(f"{p.name}: a report for project {rep.get('project')}, not {proj.name}")
+            continue
+        if not rep.get("tree") or rep.get("tree_changed"):
+            why.append(f"{p.name}: " + ("the tree changed while it ran" if rep.get("tree_changed") else
+                                        "records no tree (made before evidence was bound to the code)"))
+            continue
+        if not now_tree:
+            now_tree.append(lib.content_tree(proj / cfg.get("project_root", ".")))
+        if rep["tree"] != now_tree[0]:
+            why.append(f"{p.name}: ran on other code than the tree now holds (head {str(rep.get('head'))[:12]})")
+            continue
+        return
     lib.die(f"'{trigger}' on a specification needs --evidence pointing to a GREEN "
-            f"build_gate report of stage {sorted(stages)} (.aeom/evidence/gate-*.json). "
-            f"Run `python aeom/scripts/build_gate.py --project <dir> --stage {sorted(stages)[-1]}`.")
+            f"build_gate report of stage {sorted(stages)} (.aeom/evidence/gate-*.json) that ran on the code the "
+            f"tree holds now. Run `python aeom/scripts/build_gate.py --project <dir> --stage {sorted(stages)[-1]}`."
+            + ("".join(f"\n  - {w}" for w in why) if why else ""))
 
 def check_scope_signoff(art_path: Path, fm: dict, trigger: str) -> None:
     """AIP-aeom-core-011: user-facing scope is the owner's decision. A Product Overview of a project pinned to

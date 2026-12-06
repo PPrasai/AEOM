@@ -293,6 +293,25 @@ def main() -> int:
             "Edit", AEOM / "AEOM.md", old_string="a", new_string="b"))))
         check("hook.pre allows product code during a build session",
               not denied(hook("pre", ev("Write", proj / "src" / "app.ts", content="export {}"))))
+        # review 2026-12-06: the CI loop's state, PowerShell, shell writes to protected files
+        psh = lambda c: {"hook_event_name": "PreToolUse", "tool_name": "PowerShell", "cwd": str(proj),
+                         "tool_input": {"command": c}}
+        check("hook.pre denies editing impact.json during a build session",
+              denied(hook("pre", ev("Write", a / "impact.json", content="{}"))))
+        check("hook.pre denies hand-writing the CI loop's state (misses, ci_state, replays, adapter snapshots)",
+              all(denied(hook("pre", ev("Write", x, content="{}"))) for x in
+                  [a / "impact" / "misses.jsonl", a / "impact" / "ci_state.json", a / "impact" / "replays.json",
+                   a / "impact" / "adapters" / "0123456789abcdef.json"]))
+        check("hook.pre gives PowerShell commands the shell checks: --no-verify and a ledger write are denied",
+              denied(hook("pre", psh('git commit --no-verify -m "x"')))
+              and denied(hook("pre", psh("Set-Content .aeom/ledger.json '{}'"))))
+        check("hook.pre denies shell writes to the CI loop's state, a build binding and a locked path",
+              denied(hook("pre", bash("echo '{}' > .aeom/impact/ci_state.json")))
+              and denied(hook("pre", bash("sed -i 's/a/b/' .aeom/impact.json")))
+              and denied(hook("pre", psh("Set-Content e2e/acceptance/records.spec.ts 'x'"))))
+        check("hook.pre still allows reading them, with harmless redirects",
+              not denied(hook("pre", bash("cat .aeom/impact/ci_state.json 2>&1")))
+              and not denied(hook("pre", bash("cat e2e/acceptance/records.spec.ts > /dev/null"))))
 
         # ---------------- PostToolUse
         (proj / "src" / "app.ts").write_text("export {}\n")
@@ -351,6 +370,14 @@ def main() -> int:
               denied(hook("pre", dict(ev("Edit", AEOM / "AEOM.md", old_string="a", new_string="b"), session_id="S-plan"))))
         check("AIP-009: build_owner.json is harness-written (hand edit denied)",
               denied(hook("pre", ev("Write", a / "build_owner.json", content="{}"))))
+        start_cmd = f'python aeom/scripts/build_session.py start --project "{proj}" --skip-init'
+        run(str(S / "build_session.py"), "start", *P, "--actor", "tester", "--skip-init")
+        reset = not (a / "build_owner.json").exists()
+        hook("post", {"hook_event_name": "PostToolUse", "tool_name": "PowerShell", "cwd": str(ws),
+                      "session_id": "S-ps", "tool_input": {"command": start_cmd}})
+        own3 = json.loads((a / "build_owner.json").read_text()).get("session_id") if (a / "build_owner.json").exists() else None
+        check("build_session start forgets the old owner; the session that ran it (here from PowerShell) is bound "
+              "after the command", reset and own3 == "S-ps", f"{reset} {own3}")
         (proj / "BROKEN").unlink()
         hook("stop", stop_ev)
 
@@ -363,6 +390,26 @@ def main() -> int:
               r.returncode == 1 and "build_gate" in r.stderr, r.stderr)
         g = run(str(S / "build_gate.py"), *P, "--stage", "full")
         evp = gate_path(g.stdout)
+        evp_abs = evp if evp is None or evp.is_absolute() else proj / evp
+        app = proj / "src" / "app.ts"
+        app_text = app.read_text()
+        app.write_text("export const changedAfterTheGate = 1;\n")
+        r = ct2("implementation_complete", "--evidence", str(evp) if evp else "x")
+        check("implementation_complete refuses a green gate that ran on other code (stale evidence)",
+              r.returncode == 1 and "other code" in r.stderr, r.stderr[-400:])
+        app.write_text(app_text)
+        if evp_abs and evp_abs.exists():
+            rep_g = json.loads(evp_abs.read_text())
+            (ws / "gate-full-copy.json").write_text(json.dumps(rep_g))
+            r = ct2("implementation_complete", "--evidence", str(ws / "gate-full-copy.json"))
+            check("implementation_complete refuses a gate report outside the project's .aeom/evidence/",
+                  r.returncode == 1 and "not in" in r.stderr, r.stderr[-400:])
+            old = {k: v for k, v in rep_g.items() if k not in ("tree", "head")}
+            (a / "evidence" / "gate-full-old.json").write_text(json.dumps(old))
+            r = ct2("implementation_complete", "--evidence", str(a / "evidence" / "gate-full-old.json"))
+            check("implementation_complete refuses a report that records no tree",
+                  r.returncode == 1 and "records no tree" in r.stderr, r.stderr[-400:])
+            (a / "evidence" / "gate-full-old.json").unlink()
         r = ct2("implementation_complete", "--evidence", str(evp) if evp else "x")
         check("implementation_complete accepted with a green full gate", g.returncode == 0 and r.returncode == 0,
               g.stdout[-400:] + r.stderr)

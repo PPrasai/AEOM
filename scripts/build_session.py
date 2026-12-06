@@ -234,6 +234,9 @@ def cmd_start(proj: Path, actor: str, model: str | None, skip_init: bool) -> int
     sess = {"active": True, "started": lib.utc_now(), "actor": actor, "model": model,
             "stop_blocks": 0, "session_count": int(prev.get("session_count", 0)) + 1}
     session_path(proj).write_text(json.dumps(sess, indent=2), encoding="utf-8")
+    # A new build forgets the last one's owner: the hook binds the session that ran this command right after it
+    # (PostToolUse). An owner left from an older session must not make the session driving the build a bystander.
+    (proj / ".aeom" / "build_owner.json").unlink(missing_ok=True)
     print(f"OK: build session #{sess['session_count']} active for {proj.name} (actor {actor})")
 
     cfg = lib.load_build_config(proj)

@@ -209,7 +209,7 @@ def _impact_cmd(run: Run, chk: dict, cmd: str) -> tuple[str, bool, str]:
     icfg = impact.load_cfg(run.proj) if (run.proj / ".aeom" / impact.CONFIG).exists() else None
     if run.stage == "done" or not icfg:
         return cmd.replace("{specs}", ""), False, ""
-    sel = impact.select(run.proj, icfg, impact.default_base(run.proj))
+    sel = impact.local_select(run.proj, icfg)
     impact.record(run.proj, sel)
     if sel["all"]:
         return cmd.replace("{specs}", ""), False, "impact: every test picked"
@@ -358,6 +358,11 @@ def run_gate(proj: Path, stage: str, capability: str | None = None, save: bool =
         return _finish(proj, rep, save)
     if lane_sha:
         rep["lane_sha"] = lane_sha
+    if save:                                  # evidence is bound to the code it ran on (check_transition)
+        rep["_tree_root"] = str((root or proj).resolve() / cfg.get("project_root", "."))
+        rep["tree"] = lib.content_tree(Path(rep["_tree_root"]))
+        head = lib.git(proj, "rev-parse", "HEAD")
+        rep["head"] = head.strip() if head else None
 
     services = []
     dep = proj / ".aeom" / "external_deps.json"
@@ -511,6 +516,11 @@ def _log_runs(proj: Path, rep: dict) -> None:
 
 
 def _finish(proj: Path, rep: dict, save: bool) -> dict:
+    tree_root = rep.pop("_tree_root", None)
+    if tree_root and rep.get("tree") and lib.content_tree(Path(tree_root)) != rep["tree"]:
+        rep["tree_changed"] = True            # someone edited the tree while the gate ran: it proves nothing
+        rep["warnings"].append("the product tree changed while the gate ran: this report is not evidence for a "
+                               "transition; run the gate again on a quiet tree")
     failed = [c["name"] for c in rep["checks"] if not c["pass"]]
     rep["failed_checks"] = failed
     rep["result"] = "green" if not failed and not rep["problems"] else "red"

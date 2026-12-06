@@ -349,6 +349,64 @@ def inputs_fingerprint(root: Path, globs: list[str]) -> str:
     return "in:" + h.hexdigest()
 
 
+def _files_digest(root: Path) -> str | None:
+    """content_tree outside git: a digest of every file under root, skipping dot folders (.aeom, .git, …),
+    node_modules and __pycache__."""
+    import hashlib
+    import os
+    if not root.is_dir():
+        return None
+    h = hashlib.sha256()
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and x not in ("node_modules", "__pycache__"))
+        for f in sorted(files):
+            fp = Path(d) / f
+            try:
+                h.update(str(fp.relative_to(root)).replace("\\", "/").encode() + b"\0"
+                         + _sha(fp.read_bytes()).encode() + b"\n")
+            except OSError:
+                continue
+    return "files:" + h.hexdigest()
+
+
+def content_tree(root: Path) -> str | None:
+    """What the product tree holds, as the git tree id the working tree would commit as (tracked and untracked
+    files, .gitignore honoured, .aeom left out). Unlike tree_fingerprint it stays the same when that content is
+    committed. Gate evidence is bound to it. None outside git."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+    top = git(root, "rev-parse", "--show-toplevel")
+    idx = git(root, "rev-parse", "--git-path", "index")
+    if not top or idx is None:
+        return _files_digest(Path(root))
+    top_p = Path(top.strip())
+    idx_p = Path(idx.strip())
+    if not idx_p.is_absolute():
+        idx_p = Path(root) / idx_p
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d) / "index"
+        if idx_p.exists():
+            shutil.copyfile(idx_p, tmp)          # keeps stat data: only changed files are hashed again
+        env = {**os.environ, "GIT_INDEX_FILE": str(tmp)}
+
+        def g(*a: str):
+            return subprocess.run(["git", "-C", str(top_p), *a], env=env, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=600)
+        try:
+            # an exclude pathspec naming an ignored .aeom makes `git add` exit 1: add all, then drop .aeom
+            if g("add", "-A", "--", ".").returncode != 0:
+                return None
+            if g("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ".aeom",
+                 ":(glob)**/.aeom/**").returncode != 0:
+                return None
+            r = g("write-tree")
+        except Exception:  # noqa: BLE001
+            return None
+        return "content:" + r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
 def tree_fingerprint(root: Path) -> str | None:
     """Identity of the product tree at root: HEAD + the uncommitted diff + untracked files. None outside git
     (no fingerprint, so nothing is ever reused there). Two runs with the same fingerprint saw the same code."""

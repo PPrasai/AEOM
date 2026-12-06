@@ -190,8 +190,42 @@ def ci_base(proj: Path, st: dict, sha: str) -> tuple[str | None, str]:
 
 
 def default_base(proj: Path) -> str:
+    """Where local selection starts: the newest commit CI has reported on (the last green run, else the last
+    finished run) that HEAD contains, so the range holds every change CI has not judged yet. Before CI has reported
+    on any commit in HEAD's history: where HEAD left the remote's default branch, else the upstream, else HEAD.
+    (The upstream alone is wrong after a push: it is HEAD itself, the range is empty and nothing is picked while CI
+    has not finished.)"""
+    head = _rev(proj, "HEAD")
+    if head:
+        st = ci_state(proj)
+        for key in ("last_green", "last_checked"):
+            c = _rev(proj, str(st.get(key) or ""))
+            if c and (c == head or is_ancestor(proj, c, head)):
+                return c
+        db = default_branch(proj)
+        if db:
+            mb = git(proj, "merge-base", db, head)
+            if mb and mb.strip():
+                return mb.strip()
     up = git(proj, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
     return up.strip() if up and up.strip() else "HEAD"
+
+
+def local_select(proj: Path, cfg: dict, base: str | None = None) -> dict:
+    """Selection for a local run. With the default base, the tests CI failed at that base are picked too: a range
+    that starts at a red CI commit must not leave its failures unrun."""
+    explicit = base is not None
+    base = base or default_base(proj)
+    sel = select(proj, cfg, base)
+    st = ci_state(proj)
+    if not explicit and st.get("last_checked") and _rev(proj, base) == _rev(proj, st["last_checked"]):
+        for s in st.get("failed", []):
+            if s in set(all_specs(proj, cfg)):
+                sel["selected"].setdefault(s, []).append({"rule": "ci_failed", "trigger": base,
+                                                          "via": "failed in CI at the base"})
+        sel["selected"] = {s: sel["selected"][s] for s in sorted(sel["selected"])}
+        sel["all"] = sel["fallback"] or (bool(sel["total_specs"]) and len(sel["selected"]) == sel["total_specs"])
+    return sel
 
 
 # --------------------------------------------------------------------------- changes
@@ -404,14 +438,19 @@ def select(proj: Path, cfg: dict, base: str, head_ref: str | None = None, *,
                 if match(s, w["specs"]):
                     picked.setdefault(s, []).append({"rule": "widen", "trigger": hits[0], "via": w.get("why", "")})
 
-    # A changed file is accounted for when it, or a file that imports it, is something the adapter models: a test,
-    # a file a rule reads, a widen path. Being in the graph alone says nothing: a file whose importers reach none
-    # of those (a module wired up outside the import graph) would otherwise select no test at all.
-    modelled = [r["files"] for r in cfg.get("rules", []) if "files" in r] + [w["paths"] for w in cfg.get("widen", [])]
+    # A changed file is accounted for when it, or a file that imports it, is a test, or is the trigger of a pick
+    # (a rule or a widen entry that picked a test through it). A file a rule reads but picks nothing through is
+    # not: a route whose URL no test names would otherwise select no test at all. Being in the graph alone says
+    # nothing either: a file whose importers reach none of these (a module wired up outside the import graph)
+    # would select no test.
     spec_set = set(specs)
+    triggers = {r["trigger"] for rs in picked.values() for r in rs if r["rule"] not in ("changed", "graph")}
+    for w in cfg.get("widen", []):
+        if any(match(s, w["specs"]) for s in specs):
+            triggers |= {c for c in changed if match(c, w["paths"])}
     unmapped = [c for c in changed
                 if not match(c, cfg.get("ignore", []))
-                and not any(f in spec_set or any(match(f, g) for g in modelled) for f in reach[c])]
+                and not any(f in spec_set or f in triggers for f in reach[c])]
     everything = bool(unmapped) and cfg.get("fallback", "all") == "all"
     if everything:                                    # (4) an unknown change never selects less
         for s in specs:
@@ -649,6 +688,7 @@ def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, co
     if not out["ci_failed"] and (not lg or not _rev(proj, lg) or is_ancestor(proj, lg, sha)):
         st["last_green"] = sha                   # never moves backwards (a fallback commit, an older re-run)
     st["last_checked"] = sha
+    st["failed"] = sorted(failed)                # local selection from this commit re-runs them (local_select)
     lib.write_json_atomic(idir(proj) / "ci_state.json", st)
     return out
 
@@ -716,9 +756,12 @@ def verify_fix(proj: Path, cfg: dict, mid: str, actor: str) -> dict:
     for r in cfg.get("rules", []):
         if r["id"] in changed_rules:
             blob = json.dumps(r)
-            if m["spec"] in blob or (len(stem) > 3 and stem in blob):
+            if m["spec"] in blob or (len(stem) > 3 and stem in blob) or _regex_names(r, m["spec"], stem):
                 rep["problems"].append(f"rule {r['id']} names the failed test ({m['spec']}): a rule must describe "
                                        f"the kind of link, not the test that was missed")
+            if r["kind"] == "name_match" and not re.search(r"\{\d+\}", r.get("spec_regex", "")):
+                rep["problems"].append(f"rule {r['id']}: a name_match spec_regex must use a capture ({{1}}, …): "
+                                       f"without one it picks the same tests whatever changed")
     rev = load_graph(proj, cfg)
     fixed_reasons = set(changed_rules) | ({"graph"} if graph_changed else set())
     m_base = _rev(proj, str(m.get("base", "")))
@@ -733,8 +776,9 @@ def verify_fix(proj: Path, cfg: dict, mid: str, actor: str) -> dict:
 
     g = guards(cfg)
     commits = replay_commits(proj, int(g["replay_commits"]))
-    fires = {r: 0 for r in changed_rules}
-    share = {r: [] for r in changed_rules}
+    measured = changed_rules + (["graph"] if graph_changed else [])
+    fires = {r: 0 for r in measured}
+    share = {r: [] for r in measured}
     others = 0                           # replayed commits other than the miss commit, where the rule must fire
     old_rev = load_graph(proj, old) if graph_changed else rev
     for c in commits:
@@ -745,13 +789,15 @@ def verify_fix(proj: Path, cfg: dict, mid: str, actor: str) -> dict:
         is_miss = c == m["sha"]
         others += 0 if is_miss else 1
         added = set(new_sel["selected"]) - set(old_sel["selected"])
-        for r in changed_rules:
+        for r in measured:
             by_r = {s for s, rs in new_sel["selected"].items() if any(x["rule"] == r for x in rs)}
+            if r == "graph":             # what the new graph picks that the old one did not: the same guards apply
+                by_r -= {s for s, rs in old_sel["selected"].items() if any(x["rule"] == "graph" for x in rs)}
             if by_r:
                 fires[r] += 0 if is_miss else 1
                 share[r].append(len(by_r) / max(1, new_sel["total_specs"]))
         rep.setdefault("replayed", []).append({"commit": c[:12], "added": sorted(added)})
-    for r in changed_rules:
+    for r in measured:
         avg = sum(share[r]) / len(share[r]) if share[r] else 0.0
         cshare = fires[r] / max(1, others)
         rep.setdefault("rules", {})[r] = {"fires_share": round(cshare, 3), "avg_spec_share": round(avg, 3),
@@ -790,6 +836,25 @@ def verify_fix(proj: Path, cfg: dict, mid: str, actor: str) -> dict:
     return rep
 
 
+def _regex_names(rule: dict, spec: str, stem: str) -> bool:
+    """True when a pattern of the rule that is matched against test paths names the missed test by itself: a regex
+    such as 'sett.ngs' hides the name from a plain substring check. Text between capture placeholders is read
+    alone; it must not match four or more characters of the test's own name."""
+    pats = [rule.get("spec_regex", "")] if rule["kind"] == "name_match" else []
+    for pat in pats:
+        for seg in re.split(r"\{\d+\}", pat):
+            try:
+                rx = re.compile(seg)
+            except re.error:
+                continue
+            for hay in (Path(spec).name, stem):
+                mm = rx.search(hay)
+                if mm and len(mm.group(0)) >= 4 \
+                        and not re.fullmatch(r"\W*(spec|test)\W*([tj]sx?)?", mm.group(0)):   # '.spec.ts' names no test
+                    return True
+    return False
+
+
 def replays(proj: Path) -> list[dict]:
     p = idir(proj) / "replays.json"
     return lib.load_json(p).get("cases", []) if p.exists() else []
@@ -820,7 +885,7 @@ def main() -> int:
         lib.die(f"{proj} has no .aeom/{CONFIG}: no test selection is configured (every test runs)")
 
     if a.cmd == "select":
-        sel = select(proj, cfg, a.base or default_base(proj))
+        sel = local_select(proj, cfg, a.base)
         if not a.no_record:
             record(proj, sel)
         if a.as_json:

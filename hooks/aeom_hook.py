@@ -60,6 +60,7 @@ SCRIPTS = AEOM / "scripts"
 IMMUTABLE = {"frozen", "implemented", "verified", "superseded", "rejected"}
 SEALABLE = {"draft", "revise"}
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+SHELL_TOOLS = {"Bash", "PowerShell"}   # a command from either shell gets the same checks
 MAX_STOP_BLOCKS = 3
 OWNER_FILE = "build_owner.json"   # AIP-aeom-core-009: the Claude session that drives the build
 BIND_CMD = re.compile(r"build_session\.py\b[^;&|\n]*\b(start|status|end)\b|build_gate\.py\b")
@@ -72,12 +73,18 @@ HARNESS_SCRIPTS = re.compile(r"(check_transition|init_project|init_aeom_ledger|a
                              r"knowledge_vcs|starter|check_baseline_coverage)\.py")
 # AIP-aeom-core-011: files only the harness scripts write (evidence cannot be hand-authored).
 HARNESS_FILES = {"acceptance_log.jsonl", "build_session.json", OWNER_FILE, "check_timings.jsonl", "flaky_log.jsonl",
-                 "sessions.jsonl", "defects.jsonl", "findings.jsonl", "escalations.jsonl", "scope_signoff.json"}
+                 "sessions.jsonl", "defects.jsonl", "findings.jsonl", "escalations.jsonl", "scope_signoff.json",
+                 # AIP-aeom-core-012: the CI loop's state (impact.py writes it; .aeom/impact/adapters/ too)
+                 "misses.jsonl", "ci_state.json", "replays.json", "selections.jsonl", "verify_log.jsonl"}
+# build bindings: frozen for the length of a build session
+BINDINGS = (".aeom/build.json", ".aeom/external_deps.json", ".aeom/impact.json")
 HARNESS_PREFIXES = ("gate-", "lane-", "toolchain-proof-", "cold-read-")
 COMMIT_VALUE_FLAGS = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--reuse-message",
                       "--reedit-message", "--template", "--author", "--date", "--fixup", "--squash", "--cleanup"}
 WRITE_OPS = re.compile(r"(>|\btee\b|\bsed\s+(-[a-zA-Z]*i|--in-place)|\bperl\s+-[a-zA-Z]*i|\bmv\b|\bcp\b|\brm\b|"
-                       r"\btruncate\b|Set-Content|Out-File|open\([^)]*['\"][wa]|write_text|json\.dump)")
+                       r"\btruncate\b|Set-Content|Add-Content|Out-File|Clear-Content|New-Item|Copy-Item|Move-Item|"
+                       r"Remove-Item|Rename-Item|WriteAll|open\([^)]*['\"][wa]|write_text|json\.dump)", re.I)
+HARMLESS_REDIRECTS = re.compile(r"\d?>&\d|\d?>\s*(/dev/null|\$null|NUL)\b", re.I)
 FM_STATE_RE = re.compile(r"^state:\s*['\"]?([a-z_]+)", re.M)
 FM_ID_RE = re.compile(r"^artifact_id:\s*['\"]?([A-Z]+-[a-z0-9-]+-[0-9]{3,})", re.M)
 FM_TYPE_RE = re.compile(r"^artifact_type:\s*['\"]?([a-z_]+)", re.M)
@@ -200,7 +207,7 @@ def run_script(args: list[str], timeout: int) -> tuple[int, str]:
 
 def pre(event: dict) -> None:
     tool = event.get("tool_name")
-    if tool == "Bash":
+    if tool in SHELL_TOOLS:
         return pre_bash(event)
     if tool not in EDIT_TOOLS:
         return
@@ -215,7 +222,7 @@ def pre(event: dict) -> None:
         return deny("ledger.json is written only by check_transition.py / init tooling. "
                     "Move state with `python aeom/scripts/check_transition.py --artifact … --trigger …`.")
     # 5. harness-written evidence
-    if ".aeom" in parts and (name in HARNESS_FILES
+    if ".aeom" in parts and (name in HARNESS_FILES or is_adapter_snapshot(parts)
                              or (name.startswith(HARNESS_PREFIXES) and name.endswith(".json"))):
         return deny(f"{name} is written only by the harness scripts (acceptance.py, build_gate.py, "
                     f"build_session.py, defects.py, findings.py, cold_read.py, scope_matrix.py, lane.py). "
@@ -260,7 +267,7 @@ def pre(event: dict) -> None:
     proj = find_project(path if existing else path.parent)
     if proj and session(proj):
         rel = rel_to(path, proj) or ""
-        if rel in {".aeom/build.json", ".aeom/external_deps.json"}:
+        if rel in BINDINGS:
             return deny(f"{rel} is the frozen build binding; changing gates or external contracts mid-build "
                         f"needs a Discovery and a governed change, not an edit.")
         locked = build_cfg(proj).get("locked_paths") or []
@@ -268,6 +275,35 @@ def pre(event: dict) -> None:
             return deny(f"{rel} is a locked path (build.json#locked_paths: acceptance tests / real fixtures). "
                         f"The build agent makes tests pass by changing the product, never the tests. "
                         f"If the test is wrong, log a Discovery.")
+
+
+def is_adapter_snapshot(parts: list[str]) -> bool:
+    """.aeom/impact/adapters/*: the adapter a miss was recorded with, written by impact.py only."""
+    return any(parts[i:i + 3] == [".aeom", "impact", "adapters"] for i in range(len(parts)))
+
+
+def shell_writes_protected(event: dict, cmd: str) -> str | None:
+    """Best effort: a shell command that writes a harness-written file, or (during a build session) a build binding
+    or a locked path. Returns the reason to deny. Commands that run the harness scripts are not checked."""
+    w = HARMLESS_REDIRECTS.sub(" ", cmd)
+    if not WRITE_OPS.search(w):
+        return None
+    norm = w.replace("\\", "/")
+    for f in sorted(HARNESS_FILES - {"build_session.json", OWNER_FILE}):
+        if f in norm:
+            return f"this command appears to write {f}, which only the harness scripts write"
+    if ".aeom/impact/adapters" in norm:
+        return "this command appears to write an adapter snapshot (.aeom/impact/adapters/), which only impact.py writes"
+    for proj in active_projects(event):
+        for b in BINDINGS:
+            if b in norm or (proj.name + "/" + b) in norm:
+                return f"an implementation session is active: {b} is a frozen build binding"
+        for pat in build_cfg(proj).get("locked_paths") or []:
+            lit = re.split(r"[*?\[]", pat)[0].rstrip("/")
+            if len(lit) >= 4 and lit in norm:
+                return (f"an implementation session is active: this command appears to write under the locked path "
+                        f"{pat} (build.json#locked_paths)")
+    return None
 
 
 def bind_owner(event: dict, cmd: str) -> None:
@@ -348,6 +384,9 @@ def pre_bash(event: dict) -> None:
                             f"skips the pre-commit checks. Commit without it and fix what the hook reports.")
     if not cmd or HARNESS_SCRIPTS.search(cmd):
         return
+    why = shell_writes_protected(event, cmd)
+    if why:
+        return deny(why + " (best-effort match; rephrase if this is a read).")
     if "ledger.json" in cmd and WRITE_OPS.search(cmd):
         return deny("this command appears to write a ledger.json. Ledgers change only through "
                     "check_transition.py (best-effort match; rephrase if this is a read).")
@@ -360,6 +399,11 @@ def pre_bash(event: dict) -> None:
 # --------------------------------------------------------------------------- PostToolUse
 
 def post(event: dict) -> None:
+    if event.get("tool_name") in SHELL_TOOLS:     # re-bind after the command: `build_session.py start` resets
+        cmd = (event.get("tool_input") or {}).get("command", "")
+        if cmd:
+            bind_owner(event, cmd)
+        return
     if event.get("tool_name") not in EDIT_TOOLS:
         return
     path = target_path(event)

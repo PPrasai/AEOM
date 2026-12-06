@@ -17,6 +17,73 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-06 — Review fixes: gate evidence bound to the code; hooks cover PowerShell and the CI loop; selection after a push (instructions changed)
+
+From the Fable review of the whole harness (2026-12-06). Re-read `aeom/CLAUDE.md`: two Build-loop rules changed.
+
+### Who is affected
+
+- Items 1 and 2: every project with a build session.
+- Items 3 and 4: projects with `.aeom/impact.json` (AIP-012).
+
+### What a running build sees
+
+1. **A transition takes gate evidence only when it ran on the code the tree holds now.** Before, any green
+   `gate-*.json` was accepted: an old report while the gate was red, or a hand-made file outside `.aeom`.
+   - A saved gate report now records `tree`: what the product tree held, as the git tree id the working tree
+     would commit as (`.aeom` left out, `.gitignore` honoured; a file digest outside git). It also records
+     `head`.
+   - `implementation_complete` and `verification_passed` accept a report only from the project's
+     `.aeom/evidence/`, for the same project, with a `tree` equal to the tree now. Committing the same code
+     keeps the tree; any product edit after the gate means running it again.
+   - A report whose tree changed while the gate ran is marked `tree_changed`, with a warning, and is never
+     evidence.
+   - **Reports saved before this change record no tree**, so they no longer count: run the gate again
+     before the transition.
+2. **The hooks cover PowerShell and the CI loop's state.**
+   - PowerShell commands get the same checks as Bash, and both are checked after the command too. Before,
+     `git commit --no-verify` and a `Set-Content` to `ledger.json` from PowerShell were not denied.
+   - Harness-written, never by hand: `.aeom/impact/misses.jsonl`, `ci_state.json`, `replays.json`,
+     `selections.jsonl`, `verify_log.jsonl`, and the snapshots in `.aeom/impact/adapters/`.
+   - During a build session `.aeom/impact.json` is locked like `build.json`.
+   - Best effort: a shell command that appears to write any of these, a build binding, or a path under
+     `build.json#locked_paths` is denied. Reads, `2>&1` and `> /dev/null` are allowed.
+   - `build_session.py start` forgets the last build's owner. The session that ran it is bound right after
+     the command. Before, a stale owner could make the session driving the build a bystander.
+   - Re-run `python aeom/scripts/install_workspace.py` once, so the hook matchers include `PowerShell`, and
+     `Bash` after a command.
+3. **Local selection covers what CI has not judged yet.**
+   - The base used to be the upstream. Right after a push that is HEAD, so nothing was picked, and a full gate
+     went green without running e2e while CI was pending.
+   - The base is now the newest commit CI has reported on that HEAD contains: the last green run, else the
+     last finished run. Before any report, it is where HEAD left the remote's default branch.
+   - With the last finished (red) run as base, the tests CI failed there are picked too (`ci_failed`).
+     `ci_state.json` now records them (`failed`).
+4. **Selection: a file a rule reads but picks nothing through is not accounted for.**
+   - Before, a changed route whose URL no test names selected nothing, with no fallback.
+   - Now that change selects every test, like any change nothing accounts for. Expect more full local runs
+     where a rule's files are broad. The fix is a rule that finds the link, not a wider net.
+5. **verify-fix closes two widening routes.**
+   - A changed graph command is held to the same share guards as a rule. It is measured by the tests the new
+     graph picks that the old one did not.
+   - A rule that spells the missed test's name in a regex (`sett.ngs`) counts as naming it.
+   - A `name_match` rule must use a capture placeholder (`{1}`) in `spec_regex`.
+
+### What planning sees
+
+- `harness/governance_rules.json#switches` has an AIP-012 entry: selection is on only with `impact.json`, and
+  `"select"`/`"ci"` are per check.
+- `playbooks/implement.md` §2b and §4 list the new rules.
+
+### What to do now
+
+- Run `python aeom/scripts/install_workspace.py` once.
+- Before your next `implementation_complete` or `verification_passed`, run the gate again: older reports
+  record no tree.
+- Self-tests: `test_build_loop.py` 97 (9 new), `test_aip012.py` 52 (8 new), `test_aip011.py` 48.
+
+---
+
 ## 2026-12-06 — ci-check: the right CI range, the last pushed commit; harness output to a pipe is UTF-8
 
 Found on GymKhata in the first build session that used AIP-012.

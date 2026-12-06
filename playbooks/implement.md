@@ -86,7 +86,12 @@ contracts list no file in common may run at once, each in its own git worktree.
 1. **Locally, run what the change can break.** `impact.py select --project <dir>` lists the tests
    the change reaches, each with its reason (import graph, a rule, a shared path). A check with
    `"select": "impact"` runs only those; its result is narrowed, never transition evidence. A
-   changed file nothing accounts for selects every test: selection never guesses smaller.
+   changed file nothing accounts for selects every test: selection never guesses smaller. A file
+   counts as accounted for only when a test imports it or a rule or shared path picks a test
+   through it.
+   The range starts at the newest commit CI has reported on (the last green run, else the last
+   finished one), so it holds everything CI has not judged yet, pushed or not. The tests CI failed
+   at that commit are picked too.
 2. **CI runs everything, once per push.** After every push, `impact.py ci-check --project <dir>`.
    A check with `"ci": true` takes CI's result for a clean, pushed HEAD at `--stage full` and
    later. `--stage done` requires it.
@@ -94,9 +99,12 @@ contracts list no file in common may run at once, each in its own git worktree.
    with one cause and its evidence (`impact.py triage`):
    - `missing_link`: the change reached the test along a path the adapter does not model. Find
      that path and describe it as a rule (or fix the graph command), then `impact.py verify-fix`.
-     The fix must be **the link**, not a wider net. verify-fix rejects a change to `specs`,
-     `widen`, `ignore`, `fallback` or `guards`, a rule that names the missed test, a rule that
-     picks too many tests or fires on most commits, and any change that loses an earlier case.
+     The fix must be **the link**, not a wider net. verify-fix rejects:
+     - a change to `specs`, `support`, `widen`, `ignore`, `fallback`, `guards` or `graph.exclude`;
+     - a rule that names the missed test, also through a regex such as `sett.ngs`;
+     - a `name_match` rule whose `spec_regex` uses no capture placeholder;
+     - a rule or a graph change that picks too many tests or fires on most commits;
+     - any change that loses an earlier case.
    - `flaky` (fails without the change too), `spec_interference` (another test left state), or
      `environment` (a CI-only difference): fix that, not the adapter.
 4. **A CI run with no test report** (a workflow that never started) turns every gate red too.
@@ -129,7 +137,12 @@ contracts list no file in common may run at once, each in its own git worktree.
 ## 4. What the implementer may never do
 
 - Edit acceptance items, locked tests, captured fixtures, `build.json`, `external_deps.json`,
-  frozen artifacts or `aeom/` (the hooks deny it; the scripts re-check it).
+  `impact.json`, the CI loop's state under `.aeom/impact/`, gate evidence, frozen artifacts or
+  `aeom/`.
+  - The hooks deny it from the edit tools and, by best-effort matching, from Bash and PowerShell
+    commands.
+  - The scripts re-check it: a transition takes a gate report only from `.aeom/evidence/`, and
+    only when the report ran on the code the tree holds now.
 - Mark acceptance items (only the evaluator records verdicts).
 - Make a test pass by weakening it, skipping it, or mocking the thing under test.
 - End a turn on a red gate (the Stop hook blocks; three blocks ⇒ escalation).
