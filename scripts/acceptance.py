@@ -15,7 +15,7 @@ Usage:
     python acceptance.py status   --project <dir> [--capability CAP-001] [--require-live] [--json]
     python acceptance.py stale    --project <dir> [--json]        # PASSes older than a later change to their slice
     python acceptance.py add-items --project <dir> --from-increment <INC-….md>   # fold a frozen increment's items in
-    python acceptance.py evidence-check --project <dir> --file <doc> [<doc> …]   # evidence files named but missing
+    python acceptance.py evidence-check --project <dir> --file <doc> [<doc> …] [--section "<heading text>"]
 
 Deterministic rules enforced here:
   * Every PO capability (CAP-xx in PO §4) is covered by >=1 'must' item, or listed in
@@ -556,16 +556,25 @@ def evidence_bases(proj: Path, doc: Path | None = None) -> list[Path]:
     return bases
 
 
-def cmd_evidence_check(proj: Path, files: list[str]) -> int:
-    """List the evidence files that documents (a spec, an evaluation) name but nobody has captured."""
+def cmd_evidence_check(proj: Path, files: list[str], section: str | None = None) -> int:
+    """List the evidence files that documents (a spec, an evaluation) name but nobody has captured. With
+    `section`, only the part of each document under the first heading that contains it (one PR's section of a spec
+    that also names evidence for work not built yet)."""
     total = 0
     for f in files:
         p = Path(f) if Path(f).is_absolute() else proj / f
         if not p.exists():
             lib.die(f"no such file: {p}")
-        missing = lib.missing_evidence(p.read_text(encoding="utf-8", errors="replace"), evidence_bases(proj, p))
-        refs = lib.evidence_refs(p.read_text(encoding="utf-8", errors="replace"))
-        print(f"{f}: {len(refs)} evidence file(s) named, {len(missing)} missing")
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if section:
+            part = lib.markdown_section(text, section)
+            if part is None:
+                lib.die(f"{f}: no heading contains '{section}'")
+            text = part
+        missing = lib.missing_evidence(text, evidence_bases(proj, p))
+        refs = lib.evidence_refs(text)
+        print(f"{f}{f' (section {section!r})' if section else ''}: {len(refs)} evidence file(s) named, "
+              f"{len(missing)} missing")
         for m in missing:
             print(f"  MISSING {m}")
         total += len(missing)
@@ -732,6 +741,7 @@ def main() -> int:
     ap.add_argument("command", choices=["init", "validate", "seal", "mark", "status", "stale", "add-items",
                                         "evidence-check"])
     ap.add_argument("--file", nargs="+", help="evidence-check: the documents (a spec, an evaluation) to check")
+    ap.add_argument("--section", help="evidence-check: only the part under the first heading containing this text")
     ap.add_argument("--from-increment", help="add-items: the frozen INC artifact whose items to fold in")
     ap.add_argument("--project", required=True, help="project folder (contains .aeom/)")
     ap.add_argument("--item")
@@ -767,7 +777,7 @@ def main() -> int:
     if a.command == "evidence-check":
         if not a.file:
             lib.die("evidence-check needs --file <doc> [<doc> …]")
-        return cmd_evidence_check(proj, a.file)
+        return cmd_evidence_check(proj, a.file, a.section)
     if a.command == "mark":
         if not a.item or not a.evidence or not a.actor or not (a.passed or a.failed):
             lib.die("mark needs --item, (--pass|--fail), --evidence and --actor")

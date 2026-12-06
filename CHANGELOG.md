@@ -61,15 +61,22 @@ Every project. Items 1 and 2 change nothing you do. Items 3 to 8 add commands an
    - New defect kind `defects.py add --kind test_race`, which resolves only with `--fix-commit`.
    - Both refuse a fix commit that adds `waitForTimeout`, a sleep, `retries`, `test.slow()` or a raised timeout.
 8. **Stability before a PR: `python aeom/scripts/stability.py --project <dir> -- <e2e command prefix>`.**
-   - It runs each e2e spec the branch adds or changes 5 times, with `--retries=0`, through the heavy lock, and
-     saves `.aeom/evidence/stability-*.json`.
+   - It runs each e2e spec the branch can break 5 times, with `--retries=0`, through the heavy lock, and saves
+     `.aeom/evidence/stability-*.json`.
+   - "Can break" means the specs the branch changes, plus every spec that reaches a changed file such as a shared
+     helper. With `impact.json` that is `impact.py`'s selection, without its fall-back to every test. Without
+     `impact.json` it follows the specs' relative imports.
+   - Above 15 specs it stops and asks for `--specs <the ones that use the changed code>` or `--all`.
    - `AEOM_CPU_THROTTLE=4` reaches the tests. The recipe's fixture uses it to slow Chromium's CPU 4×, because
-     DEF-013 passed 8/8 on a fast PC.
+     DEF-013 passed 8/8 on a fast PC. WebKit and Firefox only repeat at full speed. The fixture needs a shared
+     `test` export: the recipe gives the one-line import switch.
 9. **Evidence files must exist.**
    - `acceptance.py mark --pass` refuses an evidence report that names a screenshot, recording or capture that is
      not there.
-   - `acceptance.py evidence-check --project <dir> --file <spec>` lists the evidence files a document names that
-     nobody has captured.
+   - `acceptance.py evidence-check --project <dir> --file <spec> [--section "<heading text>"]` lists the
+     evidence files a document names that nobody has captured.
+   - A brace list (`pr1-{news,strip}-{390,1280}.png`) names every combination. `--section` checks one PR's part
+     of a spec that also names evidence for work not built yet.
 10. **`defects.py add --help`** now marks the required options and lists them per command.
 
 ### What planning sees

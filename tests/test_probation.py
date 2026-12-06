@@ -187,6 +187,52 @@ def escalations_and_defects(ws: Path) -> None:
     check("acceptance evidence-check lists what nobody captured", r.returncode == 1 and "shot-1280.png" in r.stdout
           and "shot-390.png" not in r.stdout.split("missing")[-1], r.stdout + r.stderr)
 
+    # PR #8 review (PetCare): brace lists name files; a section checks one PR of a spec
+    refs = lib.evidence_refs("`.aeom/evidence/pr1-{news,strip}-{390,1280}.png`, `x-{a,*}.png`")
+    check("evidence refs: a brace list names every combination, a wildcard alternative is skipped",
+          refs == [".aeom/evidence/pr1-news-390.png", ".aeom/evidence/pr1-news-1280.png",
+                   ".aeom/evidence/pr1-strip-390.png", ".aeom/evidence/pr1-strip-1280.png", "x-a.png"], str(refs))
+    for n in ("pr1-news-390.png", "pr1-news-1280.png", "pr1-strip-390.png"):
+        (ev / n).write_bytes(b"png")
+    spec = proj / ".aeom" / "SPEC-y.md"
+    spec.write_text("# Spec\n## 5.9.9 PR 1\nShots: `.aeom/evidence/pr1-{news,strip}-{390,1280}.png`\n"
+                    "## 5.9.10 PR 3\nLater: `.aeom/evidence/pr3-theme-move.txt`\n")
+    r = run("acceptance.py", "evidence-check", "--project", str(proj), "--file", str(spec), "--section", "5.9.9")
+    check("evidence-check --section: only that PR's evidence, and the one brace-named file missing",
+          r.returncode == 1 and "pr1-strip-1280.png" in r.stdout and "pr3-theme-move" not in r.stdout
+          and "4 evidence file(s) named, 1 missing" in r.stdout, r.stdout + r.stderr)
+
+
+def stability_picks(ws: Path) -> None:
+    proj = t.make_project(ws)
+    git(proj, "init", "-q")
+    e2e = proj / "e2e"
+    (e2e / "support").mkdir(parents=True)
+    (e2e / "support" / "app.ts").write_text("export const waitSynced = async () => {};\n")
+    (e2e / "support" / "test.ts").write_text("import { waitSynced } from './app';\nexport { waitSynced };\n")
+    (e2e / "a.spec.ts").write_text("import { waitSynced } from './support/test';\n")
+    (e2e / "b.spec.ts").write_text("import { waitSynced } from './support/app.js';\n")
+    (e2e / "c.spec.ts").write_text("import { x } from './other';\n")
+    (e2e / "other.ts").write_text("export const x = 1;\n")
+    git(proj, "add", "-A")
+    git(proj, "commit", "-qm", "base")
+    base = git(proj, "rev-parse", "HEAD")
+    (e2e / "support" / "app.ts").write_text("export const waitSynced = async () => { /* read the outbox */ };\n")
+    git(proj, "commit", "-qam", "helper only (PetCare 57d0300)")
+    r = run("stability.py", "--project", str(proj), "--base", base, "--repeat", "2", "--", "echo")
+    check("stability: a helper-only change repeats the specs that import it, directly or through another file",
+          r.returncode == 0 and "e2e/a.spec.ts" in r.stdout and "e2e/b.spec.ts" in r.stdout
+          and "c.spec.ts" not in r.stdout and "Chromium only" in r.stdout, r.stdout + r.stderr)
+    for i in range(16):
+        (e2e / f"m{i}.spec.ts").write_text("import { waitSynced } from './support/app';\n")
+    git(proj, "add", "-A")
+    git(proj, "commit", "-qm", "more")
+    (e2e / "support" / "app.ts").write_text("export const waitSynced = async () => { /* v3 */ };\n")
+    git(proj, "commit", "-qam", "helper again")
+    r = run("stability.py", "--project", str(proj), "--base", base, "--", "echo")
+    check("stability: above --max-specs it asks for --specs or --all", r.returncode == 2 and "--all" in r.stdout,
+          r.stdout + r.stderr)
+
 
 def sessions(ws: Path) -> None:
     proj = t.make_project(ws)
@@ -245,6 +291,8 @@ def main() -> int:
         escalations_and_defects(Path(td))
     with tempfile.TemporaryDirectory() as td:
         sessions(Path(td))
+    with tempfile.TemporaryDirectory() as td:
+        stability_picks(Path(td))
     failed = [n for n, ok, _ in t.RESULTS if not ok]
     print(f"\n{len(t.RESULTS) - len(failed)}/{len(t.RESULTS)} checks behaved as specified")
     return 1 if failed else 0

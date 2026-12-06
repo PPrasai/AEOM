@@ -137,8 +137,21 @@ that shows the expected number, proves nothing on a slower machine.
   rarer, not gone. `defects.py resolve` (a `test_race`) and `impact.py triage --cause env_timing` refuse a fix
   commit that adds one.
 - **Prove it on a slow machine:** `python aeom/scripts/stability.py --project <dir> -- <e2e command>` runs each spec
-  the branch adds or changes 5 times with the CPU slowed 4x, through the heavy lock. The slowdown needs this
-  fixture (Chromium; other browsers only repeat):
+  the branch can break 5 times with the CPU slowed 4x, through the heavy lock.
+  - **Which specs:** the ones the branch changes, plus every spec that reaches a changed file, such as a shared
+    helper. With `impact.json` they come from `impact.py`'s selection. PetCare 57d0300 changed only
+    `e2e/support/app.ts`, which 47 specs reach. Above 15 specs the run stops: name the specs that use the changed
+    code with `--specs`, or pass `--all`.
+  - **Chromium only.** CDP's CPU throttle exists only in Chromium. WebKit and Firefox runs repeat at full speed, and
+    DEF-014 failed on WebKit. For a WebKit race, repeat more (`--repeat 20`) and prove the wait itself: the read
+    back of the stored value, never the pill.
+  - **The fixture needs one shared `test`.** Specs that import `test` from `@playwright/test` directly do not get
+    it. Export the extended `test` and `expect` from one file (e.g. `e2e/support/test.ts`) and switch the imports
+    once, e.g. `sed -i "s#from '@playwright/test'#from './support/test'#" e2e/*.spec.ts` (fix the relative path for
+    nested folders). A spec that skips the shared file then runs without the slowdown, and the run warns that no
+    throttle was seen.
+
+  The fixture:
 
   ```ts
   export const test = base.extend<{ cpuThrottle: void }>({

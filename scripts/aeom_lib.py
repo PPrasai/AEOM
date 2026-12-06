@@ -487,17 +487,63 @@ _EVIDENCE_REF = re.compile(r"(?<![\w/.:*{}\[\]-])((?:[\w.-]+/)*\w[\w.-]*\.(?:png
                            r"trace)|(?:[\w.-]+/)*evidence/[\w./-]+\.(?:json|jsonl|md|log|txt|html))(?![\w*{}])", re.I)
 
 
+_EXT = r"(?:png|jpe?g|webp|gif|webm|mp4|har|zip|pdf|trace|json|jsonl|md|log|txt|html)"
+_BRACED = re.compile(r"(?<![\w/.:*{}\[\]-])((?:[\w.,/{}-]*\{[^{}\s]*,[^{}\s]*\}[\w.,/{}-]*)\." + _EXT + r")(?![\w*{}])",
+                     re.I)
+MAX_EXPANSION = 200
+
+
+def expand_braces(pattern: str) -> list[str]:
+    """`a-{x,y}-{1,2}.png` -> the four file names it names (shell-style brace lists, nested left to right)."""
+    m = re.search(r"\{([^{}]*)\}", pattern)
+    if not m:
+        return [pattern]
+    out: list[str] = []
+    for alt in m.group(1).split(","):
+        out.extend(expand_braces(pattern[:m.start()] + alt + pattern[m.end():]))
+        if len(out) > MAX_EXPANSION:
+            break
+    return out[:MAX_EXPANSION]
+
+
 def evidence_refs(text: str) -> list[str]:
     """File names a document cites as evidence: media and captures anywhere, other files only under evidence/.
-    URLs and wildcard patterns (`shot-*.png`) are not file names and are skipped."""
+    A brace list (`pr1-{news,strip}-{390,1280}.png`) names every combination. URLs and wildcard patterns
+    (`shot-*.png`) are not file names and are skipped."""
     out: list[str] = []
-    for m in _EVIDENCE_REF.finditer(text):
-        ref = m.group(1)
-        before = text[max(0, m.start() - 8):m.start()]
-        if "://" in before or ref in out:
-            continue
+
+    def add(ref: str, start: int) -> None:
+        if "://" in text[max(0, start - 8):start] or ref in out:
+            return
+        if "*" in ref or "?" in ref:
+            return
         out.append(ref)
+
+    for m in _BRACED.finditer(text):
+        for ref in expand_braces(m.group(1)):
+            if _EVIDENCE_REF.fullmatch(ref):
+                add(ref, m.start())
+    plain = _BRACED.sub(lambda m: " " * len(m.group(0)), text)
+    for m in _EVIDENCE_REF.finditer(plain):
+        add(m.group(1), m.start())
     return out
+
+
+def markdown_section(text: str, needle: str) -> str | None:
+    """The part of a markdown document under the first heading that contains `needle`, up to the next heading
+    of the same or a higher level. None when no heading contains it."""
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        h = re.match(r"(#{1,6})\s", line)
+        if h and needle.lower() in line.lower():
+            level, body = len(h.group(1)), [line]
+            for nxt in lines[i + 1:]:
+                h2 = re.match(r"(#{1,6})\s", nxt)
+                if h2 and len(h2.group(1)) <= level:
+                    break
+                body.append(nxt)
+            return "".join(body)
+    return None
 
 
 def missing_evidence(text: str, bases: list[Path]) -> list[str]:
