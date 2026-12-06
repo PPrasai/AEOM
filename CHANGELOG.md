@@ -17,6 +17,77 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-06 — ci-check: the right CI range, the last pushed commit; harness output to a pipe is UTF-8
+
+Found on GymKhata in the first build session that used AIP-012.
+
+### Who is affected
+
+1. `impact.py ci-check`: only projects with `.aeom/impact.json`.
+2. Output encoding: every harness script run on Windows with its output going to a pipe or a file.
+
+### What a running build sees
+
+1. **ci-check compares CI's commit with the right range. Before, every CI failure on a pushed branch was a miss.**
+   - Before any CI run was green, the range started at the branch's upstream. Right after a push that is the
+     CI commit itself, so the range was empty, nothing counted as picked, and every failed test was recorded
+     as a miss. On GymKhata both CI failures became misses, although selection over the real range picks
+     every spec. Every gate stayed red, and no triage cause fits.
+   - Now the range starts at the last green CI commit. Before there is one, it starts where the commit left
+     the remote's default branch: `<remote>/HEAD`, else `<remote>/main` or `<remote>/master`, trying the
+     upstream's remote, then `origin`, then the others. A default branch with another name needs
+     `git remote set-head <remote> --auto`.
+   - The range is empty only for a re-run of the last green commit. Nothing changed there, so its failures are
+     misses to triage (usually `flaky`).
+   - With nothing earlier to compare with, failures are listed as `uncompared`: neither caught nor a miss.
+   - `last_green` never moves backwards.
+   - A miss records its base as a commit id, not a ref such as `origin/feature` whose meaning moves.
+     `verify-fix` resolves older ref bases. A replay case whose ref no longer resolves is replayed over its
+     parent commit, with a note.
+   - `--sha` is resolved, so a short id and `HEAD` name the same commit (they used to open duplicate misses).
+   - The output has a `base:` line naming where the range starts.
+   - **Exit codes:** 0 CI green; 1 a miss or a CI run with no report; 2 CI not finished; **3 (new) CI failed
+     with no miss**. Before, a failed CI with only caught failures exited 0.
+   - **Misses an older harness recorded over an empty range** are re-checked by the next `ci-check`, with the
+     adapter snapshot they were recorded with. One closes as `not_a_miss`, with the reasons as evidence, only
+     when all of these hold:
+     - its record has the old bug's signature: no `base_why`, `changed: []`, and a recorded base that already
+       contained the CI commit;
+     - its snapshot still hashes to its own name;
+     - the range picks its test.
+
+     Anything else stays open for triage.
+2. **ci-check with no `--sha` no longer checks a commit CI never saw.**
+   - Before, it read HEAD. After a local commit (an implementer commits often and pushes later), it
+     reported "CI has not finished" for that commit forever, and exited 2.
+   - Now it reads HEAD only when a remote branch contains it. Otherwise it reads the newest pushed commit
+     HEAD contains, which works with an upstream and with explicit-refspec pushes, and prints a `note:`
+     naming both.
+   - With no pushed commit in HEAD's history, it reads HEAD and notes that CI has not run on it.
+   - Gate behaviour does not change: the gate takes CI's result only for a clean, pushed HEAD.
+3. **Piped output is UTF-8.**
+   - On Windows, Python wrote piped output in cp1252. The hooks, `build_session.py` and agents' shell tools
+     read it as UTF-8, so an em dash (byte 0x97) arrived as `�`.
+   - Scripts now write UTF-8 when stdout or stderr is not a terminal. A real console keeps its own encoding.
+   - A PowerShell variable that captures harness output may now show `ΓÇö` (code page 437) or `â€”`
+     (1252) for an em dash. Read it with `[Console]::OutputEncoding = [Text.Encoding]::UTF8`, or call the
+     script from Git Bash.
+
+### What planning sees
+
+Nothing.
+
+### What to do now
+
+- Run `impact.py ci-check` once. Misses an older harness recorded over an empty range close as `not_a_miss`
+  when the range picks their test. Triage any that stay open as before.
+- Scripts that read `ci-check`'s exit code: 3 now means "CI failed, selection picked the failures"; fix the
+  tests.
+- "After every push run `impact.py ci-check`" still holds. Running it later, after local commits, is now safe too.
+- Self-tests: `test_aip012.py` has 14 new checks (44).
+
+---
+
 ## 2026-12-06 — AIP-aeom-core-012 fix: accounting, helpers, URL boundaries and graph.exclude
 
 Found while adopting AIP-012 on GymKhata, before any project used it.

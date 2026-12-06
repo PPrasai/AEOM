@@ -14,10 +14,16 @@ from pathlib import Path
 import yaml
 
 # Windows consoles/pipes default to cp1252, which cannot encode some characters the
-# harness prints (→, ✓). Never crash on output encoding.
+# harness prints (→, ✓). Never crash on output encoding. Output that goes to a pipe or a
+# file is UTF-8: every reader of harness output (the hooks, build_session, agents' shell
+# tools) decodes it as UTF-8, and cp1252 bytes such as 0x97 (an em dash) arrive as U+FFFD.
+# A real console keeps its own encoding (Python writes it through the wide-char API).
 for _s in (sys.stdout, sys.stderr):
     try:
-        _s.reconfigure(errors="replace")
+        if _s.isatty():
+            _s.reconfigure(errors="replace")
+        else:
+            _s.reconfigure(encoding="utf-8", errors="replace")
     except Exception:  # noqa: BLE001
         pass
 
