@@ -25,6 +25,7 @@
                    "description": "depcruise: dependency-cruiser --output-type json. edges: {\"edges\": [[importer, imported], ...]}."},
         "cwd": {"type": "string"},
         "prefix": {"type": "string", "description": "Prepended to graph paths to make them project-relative."},
+        "exclude": {"type": "array", "items": {"type": "string"}, "description": "Globs of files left out of the graph because a rule models their effect more precisely (e.g. a message catalogue every page imports, linked to tests by the texts that changed). An excluded file must still be read by a rule or ignored, or a change to it picks every test. Changed only with the owner."},
         "timeout_s": {"type": "integer", "minimum": 1}
       }
     },

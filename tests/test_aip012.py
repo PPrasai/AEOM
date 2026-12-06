@@ -41,6 +41,8 @@ SPECS = {
                "test('profile', async ({ page }) => { await page.goto(PROFILE); });",
     "search": "test('search', async ({ page }) => { await page.goto('/search?q=x'); });",
     "help": "test('help', async ({ page }) => { await page.goto('/help#top'); });",
+    "notes": "// a comment that ends in a slash: see /\n"
+             "test('notes', async ({ page }) => { expect('dig').toMatch(/dig/); await page.goto('/notes'); });",
 }
 EDGES = [["src/app/members/page.tsx", "src/shared/ui/Button.tsx"],
          ["src/app/staff/roles/page.tsx", "src/shared/ui/Text.tsx"],
@@ -170,6 +172,16 @@ def selection(ws: Path) -> None:
     check("a changed helper picks the tests that import it (graph), and nothing else",
           list(sel["selected"]) == ["tests/e2e/profile.spec.ts"] and not sel["all"], json.dumps(sel)[:500])
     git(proj, "checkout", "-q", "--", ".")
+    base_cfg = json.loads((proj / ".aeom" / "impact.json").read_text())
+    adapter(proj, graph=dict(base_cfg["graph"], exclude=["messages/*"]), rules=base_cfg["rules"] + [
+        {"id": "message-text", "kind": "diff_tokens", "files": "messages/*.json",
+         "token_regex": "\":\\s*\"([^\"]+)\"", "min_length": 4}])
+    write(proj, "messages/en.json", '{\n  "save": "Save all",\n  "title": "Settings"\n}\n')
+    sel = picked(proj)
+    check("a catalogue left out of the graph is linked by its changed texts only, not through every importer",
+          list(sel["selected"]) == ["tests/e2e/settings.spec.ts"] and not sel["all"], json.dumps(sel)[:500])
+    git(proj, "checkout", "-q", "--", ".")
+    adapter(proj)
 
     # the gate: narrowed below done, everything at done
     write(proj, "src/shared/ui/Button.tsx", "export default 4;\n")

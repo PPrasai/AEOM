@@ -171,6 +171,9 @@ def load_graph(proj: Path, cfg: dict) -> dict[str, set[str]] | None:
         for a, b in data.get("edges", []):
             rev.setdefault(norm(b), set()).add(norm(a))
             rev.setdefault(norm(a), set())
+    out = g.get("exclude")          # files whose effect a rule models better than their importers do
+    if out:
+        rev = {f: {i for i in imp if not match(i, out)} for f, imp in rev.items() if not match(f, out)}
     return rev
 
 
@@ -221,6 +224,9 @@ def _forward(rev: dict[str, set[str]]) -> dict[str, set[str]]:
 # --------------------------------------------------------------------------- rules
 
 PARAM_DEFAULT = r"\[[^\]]+\]"
+# A URL starts right after a string quote, a template interpolation (`${base}/x`) or a host (`//host:port/x`), never
+# inside a comment (`// note`) or a regex literal (`/dig/`); it ends at the string end, a query or a fragment.
+URL_START = r"(?:[\"'`}]|//[\w.-]+(?::\d+)?)"
 URL_END = r"(?=[\"'`?#\s)]|/[\"'`?#\s)]|$)"
 
 
@@ -235,7 +241,7 @@ def path_token_regex(rule: dict, f: str) -> re.Pattern | None:
                    for p in parts if p)
     if not body:
         body = "/"
-    return re.compile(r"(?<![\w/.-])" + body + URL_END)
+    return re.compile(URL_START + body + URL_END)
 
 
 def apply_rules(proj: Path, cfg: dict, changed: dict[str, list[str]], affected: set[str], specs: list[str],
@@ -571,6 +577,8 @@ def verify_fix(proj: Path, cfg: dict, mid: str, actor: str) -> dict:
         if lib.canonical_hash(old.get(k)) != lib.canonical_hash(cfg.get(k)):
             rep["problems"].append(f"'{k}' changed: a fix may only add or refine rules (or the graph), never "
                                    f"widen, hide or relax the guards — that needs the owner, outside a fix")
+    if lib.canonical_hash((old.get("graph") or {}).get("exclude")) != lib.canonical_hash((cfg.get("graph") or {}).get("exclude")):
+        rep["problems"].append("'graph.exclude' changed: leaving files out of the graph needs the owner, outside a fix")
     o, n = _rule_map(old), _rule_map(cfg)
     changed_rules = sorted(r for r in n if o.get(r) != n[r])
     graph_changed = lib.canonical_hash(old.get("graph")) != lib.canonical_hash(cfg.get("graph"))
