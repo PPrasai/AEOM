@@ -140,8 +140,10 @@ The orchestrator (knowledge-phase model) does the following; the implementers on
 
 ## 2c. Stable specs, planning steps and background implementers (2026-12-06)
 
-1. **Before a PR, prove the new specs are stable.** `stability.py --project <dir> -- <e2e command
-   prefix>` repeats each spec the branch adds or changes 5 times, with the CPU slowed 4x. Fix any
+1. **Before a PR, prove the specs are stable.** `stability.py --project <dir> -- <e2e command
+   prefix>` repeats each spec the branch can break 5 times, with the CPU slowed 4x: the specs it changes
+   and every spec that reaches a changed file, such as a shared helper (above 15, name them with
+   `--specs` or pass `--all`). Fix any
    failure with a real wait (recipe `#settled`), never a sleep or a retry. A timing failure found
    later is a `defects.py add --kind test_race`, resolved only with `--fix-commit`.
 2. **A planning step inside a build** (the owner decides a contract change mid-slice):
