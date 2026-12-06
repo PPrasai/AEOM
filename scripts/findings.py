@@ -8,6 +8,7 @@
     python findings.py stats    --project <dir> [--json]
     python findings.py forward  --project <dir> --slice <n>        # what to fix in the slices not built yet
     python findings.py escalate --project <dir> --decision-type <row> --question "<what is asked>" --actor <who>
+                                [--default "<what you do if nobody answers>"]
     python findings.py answer   --project <dir> --id ESC-001 --outcome approved_unchanged|changed|rejected
                                 --said "<their words>" [--owner "<name>"]   # owner defaults to project.json#owner
     python findings.py correct  --project <dir> --id ESC-001 --owner "<name>" --reason "<why>" --actor <who>
@@ -106,6 +107,7 @@ def main() -> int:
     ap.add_argument("--matches-entry")
     ap.add_argument("--decision-type")
     ap.add_argument("--question")
+    ap.add_argument("--default", help="escalate: what you will do if the owner does not answer (the owner board shows it)")
     ap.add_argument("--id")
     ap.add_argument("--outcome", choices=OUTCOMES)
     ap.add_argument("--owner")
@@ -181,10 +183,14 @@ def main() -> int:
             lib.die(f"--decision-type must be one of {types} (governance_rules.json#decision_rights)")
         with lib.file_lock(proj / ".aeom" / "escalations.jsonl"):
             n = len(escalations(proj)) + 1
-            lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", {
-                "event": "raise", "id": f"ESC-{n:03d}", "ts": lib.utc_now(), "decision_type": a.decision_type,
-                "question": a.question, "actor": a.actor})
-        print(f"OK: ESC-{n:03d} raised ({a.decision_type}). This decision is the owner's: ask, and wait for the answer.")
+            rec = {"event": "raise", "id": f"ESC-{n:03d}", "ts": lib.utc_now(), "decision_type": a.decision_type,
+                   "question": a.question, "actor": a.actor}
+            if (a.default or "").strip():
+                rec["default"] = a.default.strip()
+            lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", rec)
+        print(f"OK: ESC-{n:03d} raised ({a.decision_type}). This decision is the owner's: ask, and wait for the answer"
+              + (f"; until then the default applies where the rules allow: {rec['default']}" if "default" in rec else ".")
+              )
         return 0
 
     owner_of_record = str(lib.project_config(proj).get("owner") or "").strip()

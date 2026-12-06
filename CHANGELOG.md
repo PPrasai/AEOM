@@ -17,6 +17,39 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-06 — The owner board: status and instructions on one private page (instructions changed)
+
+The owner asked for one place to see every project's work in progress, elapsed time, ETA and roadmap, and to
+give the orchestrators instructions from any device. It is a private claude.ai page with its own small database.
+The orchestrator writes each project's status there and reads the owner's instructions at every step boundary.
+Re-read `aeom/CLAUDE.md`: one Periodic-duties line is new, and the self-test line changed.
+
+### Who is affected
+
+Every orchestrator in a workspace that has `<workspace>/.aeom-board.json` (this one does). Implementers are not.
+
+### What a running build sees
+
+1. **An inbox to read.** At each step boundary: `db_query` the board's `interventions` with `status == "open"`,
+   act on each one (`stop`, `instruction`, `answer`), then `board.py ack` and `db_write` its status. See
+   `playbooks/owner_board.md` §2. An instruction on the board is the owner's own message; the hard rules still hold.
+2. **A reminder.** The Stop hook adds a line when the project's inbox was not read for 30 minutes
+   (`poll_minutes` in the config). It never blocks.
+3. **A status to publish.** `board.py snapshot --project <dir> --step … --pct … --eta …` prints the document;
+   `db_write` it to `projects/<project>`. Keep the roadmap with `board.py roadmap`.
+4. **`findings.py escalate --default "<what you do meanwhile>"`.** The board shows the default under the question.
+
+### What planning sees
+
+Nothing changes. A planning session may publish a snapshot too, so the owner sees planning progress.
+
+### What to do now
+
+- `board.py where` gives the board's url. Read the inbox at your next step boundary, then publish a snapshot.
+- New self-test: `python aeom/tests/test_board.py`.
+
+---
+
 ## 2026-12-06 — Probation fixes: Git Bash on Windows, hook false positives, settled-app waits, pause and delegate a build (instructions changed)
 
 Fixes for what the GymKhata and PetCare builds hit on probation of PRs #5–#7, plus PetCare's five suggestions.
