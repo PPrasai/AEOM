@@ -22,6 +22,8 @@ select      changed files since --base (default: the upstream of the branch, els
             graph is not enough. Rules read a test's text together with the helpers it imports (`support` globs).
 ci-check    reads the CI result of a commit (GitHub through `gh`, or a report file for other CI systems), and
             compares the failed tests with what `select` picks for the commits since the last green CI run.
+            With no --sha it reads HEAD when a remote branch contains it, else the newest commit HEAD shares
+            with its upstream (CI never saw local commits), and says so in a note.
             A failed test that was not picked is a MISS, recorded open in .aeom/impact/misses.jsonl. A CI run that
             ends without a test report (a broken workflow) is recorded as ci_broken. Both turn every gate stage red.
 triage      every miss gets one cause, with evidence:
@@ -111,6 +113,24 @@ def git(proj: Path, *args: str) -> str | None:
 def head(proj: Path) -> str | None:
     out = git(proj, "rev-parse", "HEAD")
     return out.strip() if out else None
+
+
+def pushed_head(proj: Path) -> tuple[str | None, str]:
+    """(sha, note): the commit ci-check reads when no --sha is given. HEAD if a remote branch contains it;
+    otherwise the newest commit HEAD shares with its upstream, since CI has never seen local commits; with no
+    upstream, HEAD, with a note saying CI cannot have run on it."""
+    h = head(proj)
+    if not h:
+        return None, ""
+    on_remote = git(proj, "branch", "-r", "--contains", h)
+    if on_remote and on_remote.strip():
+        return h, ""
+    up = git(proj, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    mb = git(proj, "merge-base", "HEAD", "@{upstream}") if up and up.strip() else None
+    if mb and mb.strip():
+        return mb.strip(), (f"HEAD {h[:12]} is not pushed; checking {mb.strip()[:12]}, the last commit it shares "
+                            f"with {up.strip()} (push, then ci-check again)")
+    return h, f"HEAD {h[:12]} is not pushed and its branch has no upstream: CI has not run on it"
 
 
 def default_base(proj: Path) -> str:
@@ -475,7 +495,11 @@ def open_problems(proj: Path) -> list[str]:
 
 
 def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, conclusion: str | None) -> dict:
-    sha = sha or head(proj)
+    note = ""
+    if not sha:
+        sha, note = pushed_head(proj)
+    if not sha:
+        lib.die("no commit to check: give --sha, or run inside a git repository with a commit")
     ci = cfg.get("ci") or {}
     st = ci_state(proj)
     if report_file:
@@ -486,6 +510,8 @@ def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, co
     else:
         lib.die("impact.json#ci needs provider github (artifact, report) or command (status_cmd), or --report FILE")
     out = {"sha": sha, "state": res["state"], "run": res.get("url"), "misses": [], "caught": [], "flaky": []}
+    if note:
+        out["note"] = note
     if res["state"] in ("pending", "missing"):
         out["why"] = res.get("why", "CI has not finished")
         return out
@@ -703,7 +729,8 @@ def main() -> int:
               f"CI {out['state']} at {out['sha'][:12]}: {len(out['misses'])} miss(es) "
               + ", ".join(f"{m['id']} {m['spec']}" for m in out["misses"])
               + (f"; caught {len(out['caught'])}" if out["caught"] else "")
-              + (f" — {out['why']}" if out.get("why") else ""))
+              + (f" — {out['why']}" if out.get("why") else "")
+              + (f"\n  note: {out['note']}" if out.get("note") else ""))
         return 1 if out["misses"] or out["state"] == "broken" else (2 if out["state"] != "done" else 0)
     if a.cmd == "triage":
         if not (a.id and a.cause):

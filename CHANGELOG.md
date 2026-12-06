@@ -17,6 +17,43 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-06 — ci-check reads the last pushed commit; harness output to a pipe is UTF-8
+
+Found on GymKhata in the first build session that used AIP-012.
+
+### Who is affected
+
+1. `impact.py ci-check` without `--sha`: only projects with `.aeom/impact.json`.
+2. Output encoding: every harness script run on Windows with its output going to a pipe or a file.
+
+### What a running build sees
+
+1. **ci-check with no `--sha` no longer checks a commit CI never saw.**
+   - Before, it read HEAD. After a local commit (an implementer commits often and pushes later), it
+     reported "CI has not finished" for that commit forever, and exited 2.
+   - Now it reads HEAD only when a remote branch contains it. Otherwise it reads the newest commit HEAD shares
+     with its upstream, and prints a `note:` line naming both commits.
+   - With no upstream, it still reads HEAD and notes that CI has not run on it.
+   - `--sha` works as before. Gate behaviour does not change: the gate already took CI's result only for a
+     clean, pushed HEAD.
+2. **Piped output is UTF-8.**
+   - On Windows, Python wrote piped output in cp1252. The hooks, `build_session.py` and agents' shell tools
+     read it as UTF-8, so an em dash (byte 0x97) arrived as `�`.
+   - Scripts now write UTF-8 when stdout or stderr is not a terminal. A real console keeps its own encoding.
+   - A PowerShell variable that captures harness output may now show `â€”` for an em dash. Read it with
+     `[Console]::OutputEncoding = [Text.Encoding]::UTF8`, or call the script from Git Bash.
+
+### What planning sees
+
+Nothing.
+
+### What to do now
+
+Nothing. "After every push run `impact.py ci-check`" still holds. Running it later, after local commits, is now
+safe too. Self-tests: `test_aip012.py` has 3 new checks (34).
+
+---
+
 ## 2026-12-06 — AIP-aeom-core-012 fix: accounting, helpers, URL boundaries and graph.exclude
 
 Found while adopting AIP-012 on GymKhata, before any project used it.

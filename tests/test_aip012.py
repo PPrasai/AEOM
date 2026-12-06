@@ -323,6 +323,38 @@ def ci_loop(ws: Path) -> None:
     check("stage done takes the e2e result from CI, never a narrowed local run", e2e.get("from_ci")
           and not e2e.get("narrowed"), json.dumps(e2e))
 
+    # with no --sha: a pushed HEAD is read as itself; local commits CI never saw fall back to the upstream
+    r = impact(proj, "ci-check", "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    check("ci-check with no --sha reads a pushed HEAD as itself, with no note",
+          out.get("sha") == sha3 and out.get("state") == "done" and "note" not in out, r.stdout + r.stderr)
+    write(proj, "src/app/help/page.tsx", "export default 2;\n")
+    local = commit(proj, "local only, not pushed")
+    r = impact(proj, "ci-check", "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    check("ci-check with no --sha after a local commit reads the last pushed commit and says why",
+          r.returncode == 0 and out.get("sha") == sha3 and local[:12] in out.get("note", "")
+          and "not pushed" in out.get("note", ""), r.stdout + r.stderr)
+    git(proj, "checkout", "-q", "-b", "side")
+    write(proj, "src/app/help/page.tsx", "export default 3;\n")
+    side = commit(proj, "side branch, no upstream")
+    r = impact(proj, "ci-check", "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    check("with no upstream ci-check reads HEAD and notes that CI has not run on it",
+          r.returncode == 2 and out.get("sha") == side and "no upstream" in out.get("note", ""),
+          r.stdout + r.stderr)
+
+    # output through a pipe is UTF-8 even outside Python's UTF-8 mode (Windows: cp1252 turned '—' into U+FFFD)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+    p = subprocess.run([PY, "-X", "utf8=0", str(S / "impact.py"), "ci-check", "--project", str(proj)],
+                       capture_output=True, env=env)
+    try:
+        text, ok = p.stdout.decode("utf-8"), True
+    except UnicodeDecodeError:
+        text, ok = repr(p.stdout[:200]), False
+    check("harness output to a pipe is UTF-8 outside UTF-8 mode (the em dash survives)",
+          ok and "—" in text, text + p.stderr.decode("utf-8", "replace"))
+
 
 def commit_guard(ws: Path) -> None:
     proj, _ = setup(ws)
