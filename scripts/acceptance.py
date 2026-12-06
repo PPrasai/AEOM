@@ -15,6 +15,7 @@ Usage:
     python acceptance.py status   --project <dir> [--capability CAP-001] [--require-live] [--json]
     python acceptance.py stale    --project <dir> [--json]        # PASSes older than a later change to their slice
     python acceptance.py add-items --project <dir> --from-increment <INC-….md>   # fold a frozen increment's items in
+    python acceptance.py evidence-check --project <dir> --file <doc> [<doc> …] [--section "<heading text>"]
 
 Deterministic rules enforced here:
   * Every PO capability (CAP-xx in PO §4) is covered by >=1 'must' item, or listed in
@@ -23,6 +24,8 @@ Deterministic rules enforced here:
     hash must match — the suite cannot be quietly weakened mid-build.
   * `status` changes only through `mark`, which needs an existing evidence file and an
     ACC in state frozen or later. Every mark is appended to .aeom/evidence/acceptance_log.jsonl.
+  * A PASS whose evidence report names a screenshot, recording or capture that does not exist is refused, and
+    `evidence-check` lists the evidence files a spec or evaluation names that nobody has captured (PetCare 2026-12-06).
   * Placeholder text ('TODO') in any item fails validation, so an unfinished suite cannot freeze.
   * A verdict is tied to code: `mark` records the project's git HEAD (and whether tracked files had uncommitted
     changes). `stale_passes` lists every PASS whose commit is older than a later change to the files its slice touched;
@@ -543,6 +546,42 @@ def _write_suite(path: Path, suite: dict) -> None:
     tmp.replace(path)
 
 
+def evidence_bases(proj: Path, doc: Path | None = None) -> list[Path]:
+    """Where a named evidence file may live: beside the document, the project, .aeom/evidence, the repository."""
+    bases = [doc.parent] if doc else []
+    bases += [proj, proj / ".aeom" / "evidence", proj / ".aeom"]
+    top = lib.git(proj, "rev-parse", "--show-toplevel")
+    if top:
+        bases.append(Path(top.strip()))
+    return bases
+
+
+def cmd_evidence_check(proj: Path, files: list[str], section: str | None = None) -> int:
+    """List the evidence files that documents (a spec, an evaluation) name but nobody has captured. With
+    `section`, only the part of each document under the first heading that contains it (one PR's section of a spec
+    that also names evidence for work not built yet)."""
+    total = 0
+    for f in files:
+        p = Path(f) if Path(f).is_absolute() else proj / f
+        if not p.exists():
+            lib.die(f"no such file: {p}")
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if section:
+            part = lib.markdown_section(text, section)
+            if part is None:
+                lib.die(f"{f}: no heading contains '{section}'")
+            text = part
+        missing = lib.missing_evidence(text, evidence_bases(proj, p))
+        refs = lib.evidence_refs(text)
+        print(f"{f}{f' (section {section!r})' if section else ''}: {len(refs)} evidence file(s) named, "
+              f"{len(missing)} missing")
+        for m in missing:
+            print(f"  MISSING {m}")
+        total += len(missing)
+    print(f"RESULT: {'PASS' if not total else f'FAIL ({total} missing)'}")
+    return 0 if not total else 1
+
+
 def cmd_mark(proj: Path, item: str, passed: bool, evidence: str, actor: str,
              live: bool, notes: str) -> int:
     res, ctx = validate(proj)
@@ -562,6 +601,11 @@ def cmd_mark(proj: Path, item: str, passed: bool, evidence: str, actor: str,
         ev = proj / evidence
     if not ev.exists():
         lib.die(f"evidence file not found: {ev} — a verdict without evidence is an opinion")
+    if passed and ev.is_file() and ev.suffix.lower() in (".md", ".txt", ".json", ".log", ".html"):
+        missing = lib.missing_evidence(ev.read_text(encoding="utf-8", errors="replace"), evidence_bases(proj, ev))
+        if missing:
+            lib.die(f"the evidence report names {len(missing)} file(s) that do not exist: {', '.join(missing[:8])}"
+                    f"{' …' if len(missing) > 8 else ''}. Capture them (or correct the names) before a PASS.")
     if live and not items[item].get("requires_live"):
         print(f"WARN: {item} does not require live; recording live_passed anyway")
 
@@ -694,7 +738,10 @@ def cmd_status(proj: Path, capability: str | None, require_live: bool, as_json: 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["init", "validate", "seal", "mark", "status", "stale", "add-items"])
+    ap.add_argument("command", choices=["init", "validate", "seal", "mark", "status", "stale", "add-items",
+                                        "evidence-check"])
+    ap.add_argument("--file", nargs="+", help="evidence-check: the documents (a spec, an evaluation) to check")
+    ap.add_argument("--section", help="evidence-check: only the part under the first heading containing this text")
     ap.add_argument("--from-increment", help="add-items: the frozen INC artifact whose items to fold in")
     ap.add_argument("--project", required=True, help="project folder (contains .aeom/)")
     ap.add_argument("--item")
@@ -727,6 +774,10 @@ def main() -> int:
         if not a.from_increment:
             lib.die("add-items needs --from-increment <INC-….md>")
         return cmd_add_items(proj, a.from_increment)
+    if a.command == "evidence-check":
+        if not a.file:
+            lib.die("evidence-check needs --file <doc> [<doc> …]")
+        return cmd_evidence_check(proj, a.file, a.section)
     if a.command == "mark":
         if not a.item or not a.evidence or not a.actor or not (a.passed or a.failed):
             lib.die("mark needs --item, (--pass|--fail), --evidence and --actor")

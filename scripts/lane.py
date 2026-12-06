@@ -31,7 +31,7 @@ import aeom_lib as lib
 
 def _sh(cmd: str, cwd: Path, env: dict, timeout: int = 1800) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
+        p = subprocess.run(lib.shell_cmd(cmd), shell=True, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
                            encoding="utf-8", errors="replace", env={**os.environ, **env})
         return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()
     except subprocess.TimeoutExpired:

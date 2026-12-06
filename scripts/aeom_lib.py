@@ -387,6 +387,178 @@ def git(cwd: Path, *args: str, timeout: int = 120) -> str | None:
     return p.stdout if p.returncode == 0 else None
 
 
+_LEAD_BASH = re.compile(r"(^|&&|\|\||;|\|)(\s*)bash(?=\s)")
+_BASH_CACHE: list[str | None] = []
+
+
+def windows_bash() -> str | None:
+    """Git Bash on Windows, or None. Never System32\\bash.exe or the WindowsApps alias: both start WSL, a Linux
+    distro with its own PATH, node and pnpm, so a project command fails there (`execvpe(/bin/bash) failed`).
+    AEOM_BASH overrides the search."""
+    import os
+    import subprocess
+    if _BASH_CACHE:
+        return _BASH_CACHE[0]
+    cands: list[Path] = []
+    if os.environ.get("AEOM_BASH"):
+        cands.append(Path(os.environ["AEOM_BASH"]))
+    try:
+        ep = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, timeout=10).stdout.strip()
+        if ep:                                   # <git>/mingw64/libexec/git-core -> <git>/bin/bash.exe
+            cands += [Path(ep).parents[2] / "bin" / "bash.exe", Path(ep).parents[2] / "usr" / "bin" / "bash.exe"]
+    except Exception:  # noqa: BLE001
+        pass
+    for base in (os.environ.get("ProgramW6432"), os.environ.get("ProgramFiles"),
+                 os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs")):
+        if base:
+            cands.append(Path(base) / "Git" / "bin" / "bash.exe")
+    found = next((str(c) for c in cands if c.is_file() and "system32" not in str(c).lower()
+                  and "windowsapps" not in str(c).lower()), None)
+    _BASH_CACHE.append(found)
+    return found
+
+
+def shell_cmd(cmd: str) -> str:
+    """A build.json command made safe for `subprocess.run(..., shell=True)`. On Windows, shell=True runs cmd.exe,
+    whose PATH finds WSL's bash before Git Bash, so `bash scripts/x.sh` behaves differently from PowerShell than from
+    Git Bash. Every `bash` that starts a command (or follows &&, ||, ; or |) is pointed at Git Bash. Elsewhere the
+    command is returned unchanged."""
+    import os
+    if os.name != "nt" or "bash" not in cmd:
+        return cmd
+    b = windows_bash()
+    return _LEAD_BASH.sub(lambda m: f'{m.group(1)}{m.group(2)}"{b}"', cmd) if b else cmd
+
+
+# A timing race in a test (env_timing, test_race) is fixed by waiting for proof that the app has settled: an animation's
+# `finished`, the save's own response, the stored value read back. A sleep, a retry or a longer timeout only makes
+# the race rarer, so a fix commit that adds one is refused (PetCare DEF-013 / DEF-014, 2026-12-06).
+TIMING_BANNED = [
+    (re.compile(r"\bwaitForTimeout\s*\("), "waitForTimeout() is a fixed sleep"),
+    (re.compile(r"setTimeout\s*\(\s*(?:r|res|resolve|done|ok)\s*,"), "a setTimeout promise is a fixed sleep"),
+    (re.compile(r"\b(?:time\.)?sleep\s*\("), "sleep() is a fixed sleep"),
+    (re.compile(r"\bretries\s*[:=]\s*[1-9]"), "retries hide the race instead of removing it"),
+    (re.compile(r"\btest\.slow\s*\("), "test.slow() lengthens every timeout"),
+    (re.compile(r"\b(?:test|page|context)\.set(?:Default)?(?:Navigation)?Timeout\s*\("), "a longer timeout"),
+]
+TIMING_SIGNALS = re.compile(r"getAnimations|\.finished\b|waitForResponse|waitForRequest|waitForFunction|"
+                            r"waitForEvent|waitForLoadState|expect\.poll|reducedMotion|emulateMedia|"
+                            r"toHaveCount|toHaveAttribute|toHaveText|toBeVisible|toBeHidden|indexedDB|IndexedDB")
+_TIMEOUT_NUM = re.compile(r"\btimeout\s*[:=]\s*(\d[\d_]*)", re.I)
+
+
+def timing_fix_problems(repo: Path, commit: str) -> tuple[list[str], list[str]]:
+    """(problems, notes) for a commit that claims to fix a timing race. Problems refuse the fix: a sleep, a retry,
+    test.slow, a longer default timeout, or a `timeout:` raised above the value the commit removed. A note says when
+    no known signal-wait appears, so the reviewer looks at what the fix waits on."""
+    diff = git(repo, "show", "--format=", "--unified=0", "--no-color", commit)
+    if diff is None:
+        return [f"{commit} is not a commit in {repo}"], []
+    added: list[tuple[str, str]] = []
+    removed_timeouts: dict[str, list[int]] = {}
+    f = ""
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            f = line[6:] if line.startswith("+++ b/") else line[4:]
+        elif line.startswith("+") and not line.startswith("+++"):
+            added.append((f, line[1:]))
+        elif line.startswith("-") and not line.startswith("---"):
+            removed_timeouts.setdefault(f, []).extend(int(n.replace("_", "")) for n in _TIMEOUT_NUM.findall(line))
+    if not added:
+        return [f"{commit} adds no line: nothing waits on anything new"], []
+    problems: list[str] = []
+    for path, text in added:
+        for rx, why in TIMING_BANNED:
+            if rx.search(text):
+                problems.append(f"{path}: {why}: {text.strip()[:120]}")
+        for n in _TIMEOUT_NUM.findall(text):
+            old = removed_timeouts.get(path) or []
+            if old and int(n.replace("_", "")) > max(old):
+                problems.append(f"{path}: timeout raised from {max(old)} to {n}: {text.strip()[:120]}")
+    notes = [] if any(TIMING_SIGNALS.search(t) for _, t in added) else [
+        "no known signal-wait in the added lines (animations finished, a response, a stored value read back): "
+        "the reviewer checks what the fix waits on"]
+    return problems, notes
+
+
+# Evidence a document names (a screenshot, a recording, a capture under evidence/) must exist: PetCare's spec §5.9.9
+# named four PNGs nobody had captured until the evaluator did (2026-12-06).
+_EVIDENCE_REF = re.compile(r"(?<![\w/.:*{}\[\]-])((?:[\w.-]+/)*\w[\w.-]*\.(?:png|jpe?g|webp|gif|webm|mp4|har|zip|pdf|"
+                           r"trace)|(?:[\w.-]+/)*evidence/[\w./-]+\.(?:json|jsonl|md|log|txt|html))(?![\w*{}])", re.I)
+
+
+_EXT = r"(?:png|jpe?g|webp|gif|webm|mp4|har|zip|pdf|trace|json|jsonl|md|log|txt|html)"
+_BRACED = re.compile(r"(?<![\w/.:*{}\[\]-])((?:[\w.,/{}-]*\{[^{}\s]*,[^{}\s]*\}[\w.,/{}-]*)\." + _EXT + r")(?![\w*{}])",
+                     re.I)
+MAX_EXPANSION = 200
+
+
+def expand_braces(pattern: str) -> list[str]:
+    """`a-{x,y}-{1,2}.png` -> the four file names it names (shell-style brace lists, nested left to right)."""
+    m = re.search(r"\{([^{}]*)\}", pattern)
+    if not m:
+        return [pattern]
+    out: list[str] = []
+    for alt in m.group(1).split(","):
+        out.extend(expand_braces(pattern[:m.start()] + alt + pattern[m.end():]))
+        if len(out) > MAX_EXPANSION:
+            break
+    return out[:MAX_EXPANSION]
+
+
+def evidence_refs(text: str) -> list[str]:
+    """File names a document cites as evidence: media and captures anywhere, other files only under evidence/.
+    A brace list (`pr1-{news,strip}-{390,1280}.png`) names every combination. URLs and wildcard patterns
+    (`shot-*.png`) are not file names and are skipped."""
+    out: list[str] = []
+
+    def add(ref: str, start: int) -> None:
+        if "://" in text[max(0, start - 8):start] or ref in out:
+            return
+        if "*" in ref or "?" in ref:
+            return
+        out.append(ref)
+
+    for m in _BRACED.finditer(text):
+        for ref in expand_braces(m.group(1)):
+            if _EVIDENCE_REF.fullmatch(ref):
+                add(ref, m.start())
+    plain = _BRACED.sub(lambda m: " " * len(m.group(0)), text)
+    for m in _EVIDENCE_REF.finditer(plain):
+        add(m.group(1), m.start())
+    return out
+
+
+def markdown_section(text: str, needle: str) -> str | None:
+    """The part of a markdown document under the first heading that contains `needle`, up to the next heading
+    of the same or a higher level. None when no heading contains it."""
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        h = re.match(r"(#{1,6})\s", line)
+        if h and needle.lower() in line.lower():
+            level, body = len(h.group(1)), [line]
+            for nxt in lines[i + 1:]:
+                h2 = re.match(r"(#{1,6})\s", nxt)
+                if h2 and len(h2.group(1)) <= level:
+                    break
+                body.append(nxt)
+            return "".join(body)
+    return None
+
+
+def missing_evidence(text: str, bases: list[Path]) -> list[str]:
+    """The refs in `text` found under none of `bases` (tried as given, then by file name under each base)."""
+    missing = []
+    for ref in evidence_refs(text):
+        p = Path(ref)
+        if p.is_absolute() and p.exists():
+            continue
+        if any((b / ref).exists() or (b / p.name).exists() for b in bases):
+            continue
+        missing.append(ref)
+    return missing
+
+
 def _sha(data: bytes) -> str:
     import hashlib
     return hashlib.sha256(data).hexdigest()

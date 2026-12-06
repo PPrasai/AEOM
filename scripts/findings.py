@@ -9,7 +9,8 @@
     python findings.py forward  --project <dir> --slice <n>        # what to fix in the slices not built yet
     python findings.py escalate --project <dir> --decision-type <row> --question "<what is asked>" --actor <who>
     python findings.py answer   --project <dir> --id ESC-001 --outcome approved_unchanged|changed|rejected
-                                --owner "<name>" --said "<their words>"
+                                --said "<their words>" [--owner "<name>"]   # owner defaults to project.json#owner
+    python findings.py correct  --project <dir> --id ESC-001 --owner "<name>" --reason "<why>" --actor <who>
 
 A finding is a small plan correction the implementer may decide alone, inside a frozen contract: a named but
 unbound knob, an ambiguous sentence, two artifacts that disagree on a detail. It is logged, never silent. Missing
@@ -22,6 +23,10 @@ the classes found in a finished slice so the same errors are fixed in the unbuil
 Escalations (governance_rules.json#decision_rights): a decision that belongs to the owner is raised with
 `escalate` and closed with `answer`. The share answered `approved_unchanged` shows which rows could move to
 the agents.
+`answer` records the owner named in .aeom/project.json and refuses another name: an agent once wrote a name the
+owner never used. `correct` fixes the owner name of an answer already recorded. It appends a correction event and
+never rewrites the answer; the owner's words and the outcome are never corrected (a changed decision is a new
+escalation).
 Logs: .aeom/findings.jsonl and .aeom/escalations.jsonl, append-only, written only by this script.
 """
 from __future__ import annotations
@@ -73,6 +78,8 @@ def escalations(proj: Path) -> list[dict]:
             out[e["id"]] = {**e, "open": True}
         elif e.get("event") == "answer" and e.get("id") in out:
             out[e["id"]].update(open=False, outcome=e.get("outcome"), answered=e.get("ts"), by=e.get("owner"))
+        elif e.get("event") == "correct" and e.get("id") in out and not out[e["id"]]["open"]:
+            out[e["id"]].update(by=e.get("owner"), corrected=e.get("ts"))
     return list(out.values())
 
 
@@ -86,7 +93,7 @@ def decision_types() -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["add", "list", "stats", "forward", "escalate", "answer"])
+    ap.add_argument("command", choices=["add", "list", "stats", "forward", "escalate", "answer", "correct"])
     ap.add_argument("--project", required=True)
     ap.add_argument("--slice", dest="slice_name")
     ap.add_argument("--sprint")
@@ -103,6 +110,7 @@ def main() -> int:
     ap.add_argument("--outcome", choices=OUTCOMES)
     ap.add_argument("--owner")
     ap.add_argument("--said")
+    ap.add_argument("--reason", help="correct: why the recorded owner name is wrong")
     ap.add_argument("--json", dest="as_json", action="store_true")
     a = ap.parse_args()
     proj = Path(a.project).resolve()
@@ -179,13 +187,33 @@ def main() -> int:
         print(f"OK: ESC-{n:03d} raised ({a.decision_type}). This decision is the owner's: ask, and wait for the answer.")
         return 0
 
-    if not (a.id and a.outcome and (a.owner or "").strip() and len((a.said or "").strip()) >= 2):
-        lib.die("answer needs --id, --outcome, --owner and --said \"<the owner's words>\"")
+    owner_of_record = str(lib.project_config(proj).get("owner") or "").strip()
+    if c == "correct":
+        if not (a.id and (a.owner or "").strip() and (a.reason or "").strip() and a.actor):
+            lib.die("correct needs --id, --owner, --reason and --actor")
+        e = next((x for x in escalations(proj) if x["id"] == a.id), None)
+        if e is None or e["open"]:
+            lib.die(f"{a.id} is not an answered escalation: nothing to correct")
+        if owner_of_record and a.owner.strip() != owner_of_record:
+            lib.die(f"the owner in .aeom/project.json is '{owner_of_record}'; a correction names that owner")
+        lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", {
+            "event": "correct", "id": a.id, "ts": lib.utc_now(), "field": "owner", "was": e.get("by"),
+            "owner": a.owner.strip(), "reason": a.reason.strip(), "actor": a.actor})
+        print(f"OK: {a.id} owner corrected ({e.get('by')} -> {a.owner.strip()}); the answer itself is unchanged")
+        return 0
+
+    owner = (a.owner or owner_of_record).strip()
+    if not (a.id and a.outcome and owner and len((a.said or "").strip()) >= 2):
+        lib.die("answer needs --id, --outcome and --said \"<the owner's words>\" (--owner defaults to "
+                ".aeom/project.json#owner)")
+    if owner_of_record and owner != owner_of_record:
+        lib.die(f"--owner '{owner}' is not the owner in .aeom/project.json ('{owner_of_record}'). Only the owner "
+                f"answers an escalation; leave --owner out to use that name.")
     e = next((x for x in escalations(proj) if x["id"] == a.id), None)
     if e is None or not e["open"]:
         lib.die(f"{a.id} is not an open escalation")
     lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", {
-        "event": "answer", "id": a.id, "ts": lib.utc_now(), "outcome": a.outcome, "owner": a.owner.strip(),
+        "event": "answer", "id": a.id, "ts": lib.utc_now(), "outcome": a.outcome, "owner": owner,
         "said": a.said.strip()})
     print(f"OK: {a.id} answered ({a.outcome})")
     return 0

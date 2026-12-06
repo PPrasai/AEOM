@@ -5,9 +5,10 @@
                               --clause "<artifact §/id violated>" --repro "<steps>" --evidence <file>
                               --actor <who> [--capability CAP-001] [--item AC-001]
                               [--found-by qa|evaluator|reviewer|implementer|owner|production]
-                              [--change-class defect|gap]
+                              [--change-class defect|gap] [--kind product|test_race]
     python defects.py resolve --project <dir> --id DEF-001 --evidence <file> --actor <who>
                               [--owner-ack "<the owner's words>"]      # required for a blocker
+                              [--fix-commit <sha>]                     # required for a test_race
     python defects.py list    --project <dir> [--all] [--json]
 
 Severity and what the gate does with an open defect (build_gate.py):
@@ -15,6 +16,10 @@ Severity and what the gate does with an open defect (build_gate.py):
              owner is told. Resolving it needs the owner's acknowledgement.
     major    a spec requirement fails. The capability's gate (and the done gate) is red until it is fixed.
     minor    cosmetic or edge case within spec. Logged; fixed when convenient.
+
+A test_race is a test that fails because it measured before the app settled (a running animation, a value
+the screen showed before the save reached the store). It is resolved with --fix-commit, which is refused if it
+adds a sleep, a retry or a longer timeout (aeom_lib.timing_fix_problems; recipe ui-checks-playwright.md#settled).
 
 The log is .aeom/defects.jsonl, append-only and written only by this script (the hooks deny hand edits).
 A defect found by the owner or in production escaped the build loop: record the lesson as a knowledge
@@ -66,21 +71,29 @@ def _evidence(proj: Path, ev: str) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        description="QA defect log.", formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="required per command:\n  add      --severity --title --clause --repro --evidence --actor\n"
+               "  resolve  --id --evidence --actor (+ --owner-ack for a blocker, --fix-commit for a test_race)\n"
+               "  list     (none)")
     ap.add_argument("command", choices=["add", "resolve", "list"])
     ap.add_argument("--project", required=True)
-    ap.add_argument("--severity", choices=SEVERITIES)
-    ap.add_argument("--title")
-    ap.add_argument("--clause", help="the spec clause violated: artifact id and section, item or invariant id")
-    ap.add_argument("--repro", help="reproduction steps")
-    ap.add_argument("--evidence")
-    ap.add_argument("--actor")
+    ap.add_argument("--severity", choices=SEVERITIES, help="add: REQUIRED")
+    ap.add_argument("--title", help="add: REQUIRED. One line")
+    ap.add_argument("--clause", help="add: REQUIRED. The spec clause violated: artifact id and section, item or "
+                                     "invariant id")
+    ap.add_argument("--repro", help="add: REQUIRED. Reproduction steps")
+    ap.add_argument("--evidence", help="add, resolve: REQUIRED. An existing file")
+    ap.add_argument("--actor", help="add, resolve: REQUIRED. Who records it")
     ap.add_argument("--capability")
     ap.add_argument("--item")
     ap.add_argument("--found-by", default="qa", choices=FOUND_BY)
     ap.add_argument("--change-class", default="defect", choices=["defect", "gap"])
-    ap.add_argument("--id")
-    ap.add_argument("--owner-ack")
+    ap.add_argument("--kind", default="product", choices=["product", "test_race"],
+                    help="add: test_race = the test measured before the app settled")
+    ap.add_argument("--id", help="resolve: REQUIRED")
+    ap.add_argument("--owner-ack", help="resolve: REQUIRED for a blocker. The owner's words")
+    ap.add_argument("--fix-commit", help="resolve: REQUIRED for a test_race. The commit that makes the test wait")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--json", dest="as_json", action="store_true")
     a = ap.parse_args()
@@ -97,7 +110,8 @@ def main() -> int:
             lib.append_jsonl(log_path(proj), {
                 "event": "open", "id": did, "ts": lib.utc_now(), "severity": a.severity, "title": a.title,
                 "clause": a.clause, "repro": a.repro, "evidence": ev, "actor": a.actor,
-                "capability": a.capability, "item": a.item, "found_by": a.found_by, "change_class": a.change_class})
+                "capability": a.capability, "item": a.item, "found_by": a.found_by, "change_class": a.change_class,
+                "kind": a.kind})
         print(f"OK: {did} opened ({a.severity}): {a.title}")
         if a.severity == "blocker":
             print("BLOCKER: every gate stage is red until it is resolved. Stop the build and tell the owner now.")
@@ -116,8 +130,21 @@ def main() -> int:
             lib.die(f"{a.id} is already resolved")
         if d["severity"] == "blocker" and not (a.owner_ack or "").strip():
             lib.die("a blocker is resolved only with the owner's acknowledgement: --owner-ack \"<their words>\"")
-        lib.append_jsonl(log_path(proj), {"event": "resolve", "id": a.id, "ts": lib.utc_now(), "actor": a.actor,
-                                          "evidence": _evidence(proj, a.evidence), "owner_ack": a.owner_ack})
+        rec = {"event": "resolve", "id": a.id, "ts": lib.utc_now(), "actor": a.actor,
+               "evidence": _evidence(proj, a.evidence), "owner_ack": a.owner_ack}
+        if d.get("kind") == "test_race":
+            if not a.fix_commit:
+                lib.die(f"{a.id} is a test_race: resolve it with --fix-commit <the commit that makes the test wait>")
+            top = lib.git(proj, "rev-parse", "--show-toplevel")
+            repo = Path(top.strip()) if top else proj
+            problems, notes = lib.timing_fix_problems(repo, a.fix_commit)
+            for n in notes:
+                print(f"NOTE: {n}")
+            if problems:
+                lib.die("a test race is fixed by waiting for proof the app has settled, never by a sleep, a retry "
+                        "or a longer timeout (recipe ui-checks-playwright.md#settled):\n  " + "\n  ".join(problems))
+            rec["fix_commit"] = a.fix_commit
+        lib.append_jsonl(log_path(proj), rec)
         print(f"OK: {a.id} resolved")
         return 0
 

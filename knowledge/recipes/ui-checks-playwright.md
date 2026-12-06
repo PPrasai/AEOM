@@ -96,6 +96,77 @@ await expect(page.getByLabel('Name')).toHaveValue('Typed before resize');
 **The usual cause** is a component tree that differs per breakpoint (a phone sheet vs a desktop dialog). Keep
 the form state above the switch, or render one component that restyles instead of remounting.
 
+**Measure only after the layout settled** (see [Wait for proof the app has settled](#settled)). After a resize or a
+toggle, wait for the running animations before counting columns or reading a box. PetCare DEF-013 counted Flow
+columns while the sidebar was still animating: the count looked stable for several frames, passed 8/8 locally and
+failed on CI.
+
+## <a id="settled"></a>Wait for proof the app has settled (DEF-013, DEF-014)
+
+A test waits for **proof**, never for a value that only looks stable. A count that holds for N frames, or a pill
+that shows the expected number, proves nothing on a slower machine.
+
+- **After a resize, a toggle or a route change:** wait for the animations in the part you measure to finish.
+
+  ```ts
+  export async function animationsSettled(page: Page) {
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          // an endless animation (a spinner) never finishes: wait for the finite ones only
+          .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+          .map((a) => a.finished.catch(() => undefined)), // a cancelled animation rejects: that is settled too
+      ),
+    );
+  }
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await animationsSettled(page);
+  await expect(page.locator('.flow-column')).toHaveCount(3);
+  ```
+
+  `document.getAnimations()` covers CSS transitions and animations and Web Animations, including ones that start
+  in the frame after the resize; call it after the action. Where the app honours `prefers-reduced-motion`,
+  layout tests can also run with `page.emulateMedia({ reducedMotion: 'reduce' })`, which removes most of these
+  races at the source. Keep one test with motion on, so the animated path is still covered.
+- **After a save:** wait on the save itself, not on what the screen shows. Wait for the request's own response
+  (`page.waitForResponse`), or read the stored value back: the API, the database, the IndexedDB outbox in an
+  offline-first app. PetCare DEF-014: the sync pill showed a stale 0 right after a save, so `waitSynced` sent
+  "Create link" before the card reached the server. The fix polls the outbox count first.
+- **Never a fix:** `waitForTimeout`, a sleep, `retries`, `test.slow()`, or a longer timeout. They make the race
+  rarer, not gone. `defects.py resolve` (a `test_race`) and `impact.py triage --cause env_timing` refuse a fix
+  commit that adds one.
+- **Prove it on a slow machine:** `python aeom/scripts/stability.py --project <dir> -- <e2e command>` runs each spec
+  the branch can break 5 times with the CPU slowed 4x, through the heavy lock.
+  - **Which specs:** the ones the branch changes, plus every spec that reaches a changed file, such as a shared
+    helper. With `impact.json` they come from `impact.py`'s selection. PetCare 57d0300 changed only
+    `e2e/support/app.ts`, which 47 specs reach. Above 15 specs the run stops: name the specs that use the changed
+    code with `--specs`, or pass `--all`.
+  - **Chromium only.** CDP's CPU throttle exists only in Chromium. WebKit and Firefox runs repeat at full speed, and
+    DEF-014 failed on WebKit. For a WebKit race, repeat more (`--repeat 20`) and prove the wait itself: the read
+    back of the stored value, never the pill.
+  - **The fixture needs one shared `test`.** Specs that import `test` from `@playwright/test` directly do not get
+    it. Export the extended `test` and `expect` from one file (e.g. `e2e/support/test.ts`) and switch the imports
+    once, e.g. `sed -i "s#from '@playwright/test'#from './support/test'#" e2e/*.spec.ts` (fix the relative path for
+    nested folders). A spec that skips the shared file then runs without the slowdown, and the run warns that no
+    throttle was seen.
+
+  The fixture:
+
+  ```ts
+  export const test = base.extend<{ cpuThrottle: void }>({
+    cpuThrottle: [async ({ page, browserName }, use) => {
+      const rate = Number(process.env.AEOM_CPU_THROTTLE ?? 1);
+      if (rate > 1 && browserName === 'chromium') {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate });
+        console.log(`[aeom] cpu throttle ${rate}x`);
+      }
+      await use();
+    }, { auto: true }],
+  });
+  ```
+
 ## <a id="reduced-motion"></a>Reduced motion (UQ-13)
 
 ```ts

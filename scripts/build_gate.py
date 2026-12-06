@@ -153,7 +153,7 @@ class Run:
 def _once(cmd: str, cwd: Path, timeout: int, env: dict | None) -> tuple[int, str, float]:
     t0 = time.time()
     try:
-        p = subprocess.run(cmd, shell=True, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
+        p = subprocess.run(lib.shell_cmd(cmd), shell=True, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
                            encoding="utf-8", errors="replace", env={**os.environ, **env} if env else None)
         code, out = p.returncode, (p.stdout or "") + (p.stderr or "")
     except subprocess.TimeoutExpired as e:
@@ -162,6 +162,16 @@ def _once(cmd: str, cwd: Path, timeout: int, env: dict | None) -> tuple[int, str
     except Exception as e:  # noqa: BLE001
         code, out = 127, f"could not run: {e}"
     return code, out, round(time.time() - t0, 1)
+
+
+def _machine_loaded() -> bool:
+    """True while another process tree holds the machine's heavy-run lock (an e2e or docker run, heavy.py)."""
+    try:
+        import heavy
+        h = heavy.holder()
+        return bool(h) and not os.environ.get(heavy.HELD_ENV) and lib.pid_alive(int(h.get("pid", 0)))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _clean_and_pushed(proj: Path) -> str | None:
@@ -271,12 +281,19 @@ def run_check(run: Run, group: str, chk: dict) -> dict:
             code, out, dur = _once(cmd, cwd, timeout, run.env)
             attempts += 1
             total = round(total + dur, 1)
+        loaded = code == 124 and not is_heavy and _machine_loaded()
+        if loaded:                             # a timeout while another heavy run holds the machine says nothing
+            code, out, dur = _once(cmd, cwd, timeout * 2, run.env)   # about the code: once more, with room
+            attempts += 1
+            total = round(total + dur, 1)
     finally:
         ctx.__exit__(None, None, None)
     r = {**base, "exit": code, "pass": code == 0, "duration_s": total,
          "tail": "\n".join(out.strip().splitlines()[-TAIL_LINES:])}
     if is_heavy and getattr(lk, "waited_s", 0):
         r["heavy_wait_s"] = lk.waited_s
+    if loaded:
+        r["timeout_under_load"] = True        # probation 2026-12-06: fast/lint hit 165 s against 120 s mid-e2e
     if attempts > 1:
         r["attempts"] = attempts
         if r["pass"]:

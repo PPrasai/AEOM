@@ -131,8 +131,30 @@ The orchestrator (knowledge-phase model) does the following; the implementers on
      - any change that loses an earlier case.
    - `flaky` (fails without the change too), `spec_interference` (another test left state), or
      `environment` (a CI-only difference): fix that, not the adapter.
+   - `env_timing`: the test measured before the app settled, and CI's slower machine exposed it.
+     Fix the wait (recipe `ui-checks-playwright.md#settled`) and give `--fix-commit <sha>`. The
+     triage refuses a commit that adds a sleep, `waitForTimeout`, `retries`, `test.slow()` or a
+     longer timeout.
 4. **A CI run with no test report** (a workflow that never started) turns every gate red too.
    Fix CI first: a red CI on every push is not a test result.
+
+## 2c. Stable specs, planning steps and background implementers (2026-12-06)
+
+1. **Before a PR, prove the specs are stable.** `stability.py --project <dir> -- <e2e command
+   prefix>` repeats each spec the branch can break 5 times, with the CPU slowed 4x: the specs it changes
+   and every spec that reaches a changed file, such as a shared helper (above 15, name them with
+   `--specs` or pass `--all`). Fix any
+   failure with a real wait (recipe `#settled`), never a sleep or a retry. A timing failure found
+   later is a `defects.py add --kind test_race`, resolved only with `--fix-commit`.
+2. **A planning step inside a build** (the owner decides a contract change mid-slice):
+   `build_session.py pause --for <ESC/DIS/artifact id>`, do the change through
+   `check_transition.py`, then `build_session.py resume`. Resume refuses while the artifact is
+   still mid-change. Never end the session for it: the session count and the hours stay true.
+3. **A background implementer in the same tree:** `build_session.py delegate --sprint <id>` before
+   it starts, `collect --sprint <id>` when it returns. Between them the Stop gate does not block
+   the orchestrator. The delegation expires after `--hours` (default 6).
+4. **Evidence a spec or report names must exist.** `acceptance.py evidence-check --file <doc>`
+   lists the files nobody captured; `acceptance.py mark --pass` refuses such a report.
 
 ## 3. Rules the code must follow (each one is a past project's bug)
 

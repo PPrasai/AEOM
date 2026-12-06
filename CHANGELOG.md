@@ -17,6 +17,84 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-06 — Probation fixes: Git Bash on Windows, hook false positives, settled-app waits, pause and delegate a build (instructions changed)
+
+Fixes for what the GymKhata and PetCare builds hit on probation of PRs #5–#7, plus PetCare's five suggestions.
+Two CI failures on PetCare PR 1 were timing races, so most of the new rules are about waiting for proof that the
+app has settled. Re-read `aeom/CLAUDE.md`: the self-test line and two Build-loop lines changed.
+
+### Who is affected
+
+Every project. Items 1 and 2 change nothing you do. Items 3 to 8 add commands and rules you use from now on.
+
+### What a running build sees
+
+1. **`bash` on Windows is Git Bash.** Every build.json command (init, smoke, checks, lanes, worktree setup, CI
+   status) that starts with `bash` now runs Git Bash, never WSL. Before, `build_session.py start` from PowerShell
+   ran WSL's bash: `execvpe(/bin/bash) failed`, and smoke then failed. `AEOM_BASH` overrides the path.
+2. **Fewer hook false positives.** Read-only one-liners were denied as writes, for example
+   `json.load(open(...))` with `json.dumps` or a `>` comparison, and `grep "^state:" 2>/dev/null`. A redirect now
+   counts only as `>`/`>>` that starts a word, `open(` only with a write mode, and `json.dump(` only as the call.
+   Writes to harness files are still denied. A known limit: `(cmd)>file` with no space is not caught.
+3. **The owner's name on an answer.** `findings.py answer` takes the owner from `.aeom/project.json` (leave
+   `--owner` out) and refuses another name. `findings.py correct --id ESC-n --owner <name> --reason … --actor …`
+   fixes an answer already recorded with a wrong name. It is append-only: the answer and the owner's words stay.
+4. **A planning step inside a build: `build_session.py pause --for <ESC/DIS/artifact id>` and `resume`.**
+   - Pausing lifts the locks and the Stop gate without ending the session, so the session count and the hours
+     stay true.
+   - `resume` refuses while any artifact is change_requested, revise, review or approved. It then re-runs init and
+     smoke.
+   - Use it for a contract change the owner decides mid-slice, instead of ending the session.
+5. **A background implementer: `build_session.py delegate --sprint <id>` and `collect --sprint <id>`.**
+   - While a sprint is delegated, the Stop gate does not block the orchestrator's turn. The implementer's tree is
+     red on purpose; the gate says which sprint it waits for.
+   - The delegation expires after `--hours` (default 6).
+   - `end` refuses while a sprint is delegated.
+6. **A fast check that times out while another heavy run holds the machine** is run once more with twice the
+   time. The result is marked `timeout_under_load`.
+7. **Timing races.**
+   - New recipe section `knowledge/recipes/ui-checks-playwright.md#settled`, and a new line in the
+     `ui-interaction` pack.
+   - After a resize or a toggle, wait for the running animations to finish (`document.getAnimations()`). After a
+     save, wait on the save's response or the stored value, never on what the screen shows.
+   - New cause `impact.py triage --cause env_timing --fix-commit <sha>`.
+   - New defect kind `defects.py add --kind test_race`, which resolves only with `--fix-commit`.
+   - Both refuse a fix commit that adds `waitForTimeout`, a sleep, `retries`, `test.slow()` or a raised timeout.
+8. **Stability before a PR: `python aeom/scripts/stability.py --project <dir> -- <e2e command prefix>`.**
+   - It runs each e2e spec the branch can break 5 times, with `--retries=0`, through the heavy lock, and saves
+     `.aeom/evidence/stability-*.json`.
+   - "Can break" means the specs the branch changes, plus every spec that reaches a changed file such as a shared
+     helper. With `impact.json` that is `impact.py`'s selection, without its fall-back to every test. Without
+     `impact.json` it follows the specs' relative imports.
+   - Above 15 specs it stops and asks for `--specs <the ones that use the changed code>` or `--all`.
+   - `AEOM_CPU_THROTTLE=4` reaches the tests. The recipe's fixture uses it to slow Chromium's CPU 4×, because
+     DEF-013 passed 8/8 on a fast PC. WebKit and Firefox only repeat at full speed. The fixture needs a shared
+     `test` export: the recipe gives the one-line import switch.
+9. **Evidence files must exist.**
+   - `acceptance.py mark --pass` refuses an evidence report that names a screenshot, recording or capture that is
+     not there.
+   - `acceptance.py evidence-check --project <dir> --file <spec> [--section "<heading text>"]` lists the
+     evidence files a document names that nobody has captured.
+   - A brace list (`pr1-{news,strip}-{390,1280}.png`) names every combination. `--section` checks one PR's part
+     of a spec that also names evidence for work not built yet.
+10. **`defects.py add --help`** now marks the required options and lists them per command.
+
+### What planning sees
+
+- Write e2e acceptance items that measure layout or saved values with the settle rule (recipe `#settled`).
+  A spec that names evidence files: run `acceptance.py evidence-check` on it before the evaluator's verdicts.
+
+### What to do now
+
+- Running builds: nothing to restart. Use `pause`/`resume` for the next mid-build planning step, and
+  `delegate`/`collect` around a background implementer.
+- Projects with an e2e fixture file: add the `cpuThrottle` fixture from the recipe, then run `stability.py` before
+  each PR.
+- GymKhata: correct ESC-004 and ESC-005 with `findings.py correct` (the owner is Parikshit).
+- Self-tests: `python aeom/tests/test_probation.py` joins the other three.
+
+---
+
 ## 2026-12-06 — Parallel implementers: sprint worktrees, a machine-wide heavy-run lock, ids under a lock (instructions changed)
 
 A trial of two implementers at once (the owner's question: does a team of implementers led by one orchestrator
