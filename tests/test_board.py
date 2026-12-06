@@ -113,8 +113,12 @@ def main() -> int:
         h = hook("stop", {"cwd": str(proj)})
         check("after reading the inbox: not due, and the Stop hook says nothing about the board",
               r.returncode == 0 and "owner board" not in str(h.get("systemMessage", "")), r.stdout + str(h))
+        for cmd in ("snapshot", "roadmap", "ack", "polled", "due", "where"):
+            r = run("board.py", cmd, "-h")
+            check(f"{cmd} -h prints its help (a bare % in a help text crashed argparse)",
+                  r.returncode == 0 and "usage:" in r.stdout, (r.stdout + r.stderr)[-300:])
         del os.environ["AEOM_BOARD_CONFIG"]
-    failed = [n for n, ok, _ in t.RESULTS if not ok]
+    failed =[n for n, ok, _ in t.RESULTS if not ok]
     print(f"\n{len(t.RESULTS) - len(failed)}/{len(t.RESULTS)} checks behaved as specified")
     return 1 if failed else 0
 
