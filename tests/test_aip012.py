@@ -377,6 +377,68 @@ def commit_guard(ws: Path) -> None:
     r = impact(proj, "verify-fix", "--id", "M-001")
     check("a narrow-looking rule that fires on every commit is rejected by the commit-share guard",
           r.returncode == 1 and "does not tell changes apart" in r.stdout, r.stdout + r.stderr)
+    check("a name_match rule without a capture placeholder is rejected", "must use a capture" in r.stdout,
+          r.stdout)
+
+    # review 2026-12-06: a regex that spells the missed test's name, and a graph that makes every test import
+    # every source file, are both widening in disguise
+    hidden = {"id": "msg", "kind": "name_match", "files": "messages/*.json", "capture": "messages/(.*)\\.json",
+              "spec_regex": "sett.ngs|{1}"}
+    (proj / ".aeom" / "impact.json").write_text(json.dumps(dict(cfg, rules=cfg["rules"] + [hidden])))
+    r = impact(proj, "verify-fix", "--id", "M-001")
+    check("a rule whose regex spells the missed test's name (sett.ngs) is rejected as naming the test",
+          r.returncode == 1 and "names the failed test" in r.stdout, r.stdout + r.stderr)
+    srcs = sorted(str(x.relative_to(proj)).replace("\\", "/") for x in (proj / "src").rglob("*.tsx"))
+    wide = [[f"tests/e2e/{n}.spec.ts", s] for n in SPECS for s in srcs + ["messages/en.json"]]
+    write(proj, "graph_wide.py", "import json\nprint(json.dumps({'edges': " + json.dumps(EDGES + wide) + "}))\n")
+    (proj / ".aeom" / "impact.json").write_text(json.dumps(dict(cfg, graph=dict(cfg["graph"],
+                                                                                 cmd=f'"{PY}" graph_wide.py'))))
+    r = impact(proj, "verify-fix", "--id", "M-001")
+    check("a graph change that makes every test import every source file is rejected by the share guards",
+          r.returncode == 1 and "rule graph picks" in r.stdout, r.stdout + r.stderr)
+    (proj / ".aeom" / "impact.json").write_text(json.dumps(cfg))
+
+
+def local_base(ws: Path) -> None:
+    """Review 2026-12-06: local selection after a push. The base was the upstream, which right after a push is HEAD
+    itself: nothing was picked while CI had not finished, and the full gate went green without running e2e."""
+    proj, _ = setup(ws)
+    sha = git(proj, "rev-parse", "HEAD")
+    ci_result(proj, sha, "failure", ["tests/e2e/help.spec.ts"])
+    impact(proj, "ci-check", "--sha", sha)
+    sel = json.loads(impact(proj, "select", "--json", "--no-record").stdout or "{}")
+    check("with no change since the last CI run, local selection re-runs the tests CI failed there",
+          list(sel.get("selected", {})) == ["tests/e2e/help.spec.ts"]
+          and sel["selected"]["tests/e2e/help.spec.ts"][0]["rule"] == "ci_failed", json.dumps(sel)[:500])
+    write(proj, "src/shared/ui/Button.tsx", "export default 7;\n")
+    commit(proj, "button")
+    git(proj, "push", "-q")
+    sel = json.loads(impact(proj, "select", "--json", "--no-record").stdout or "{}")
+    check("after a push, local selection still covers the commits CI has not reported on",
+          sorted(sel.get("selected", {})) == ["tests/e2e/help.spec.ts", "tests/e2e/members.spec.ts"],
+          json.dumps(sel)[:500])
+    rep = gate(proj, "full")
+    args = json.loads((proj / "e2e_args.json").read_text()) if (proj / "e2e_args.json").exists() else None
+    check("the full gate on a pushed tree with CI pending runs the picked tests (it used to pick none)",
+          sorted(args or []) == ["tests/e2e/help.spec.ts", "tests/e2e/members.spec.ts"], json.dumps(rep)[:600])
+
+    # gate evidence is bound to the tree: it must work in a git project whose .gitignore holds .aeom/
+    sys.path.insert(0, str(S))
+    import aeom_lib  # noqa: E402
+    t1 = aeom_lib.content_tree(proj)
+    write(proj, "src/shared/ui/Button.tsx", "export default 8;\n")
+    t2 = aeom_lib.content_tree(proj)
+    commit(proj, "button 8")
+    t3 = aeom_lib.content_tree(proj)
+    check("the tree identity works with .aeom/ ignored: an edit changes it, committing the same code does not",
+          bool(t1) and bool(t2) and t1 != t2 and t2 == t3, f"{t1} {t2} {t3}")
+
+    # a file a rule reads, through which the rule picks nothing, is not accounted for
+    write(proj, "src/app/nourl/page.tsx", "export default 1;\n")
+    sel = picked(proj)
+    check("a changed route whose URL no test names picks every test (a rule that picks nothing accounts for "
+          "nothing)", sel["all"] and sel["unmapped"] == ["src/app/nourl/page.tsx"], json.dumps(sel)[:500])
+    (proj / "src/app/nourl/page.tsx").unlink()
 
 
 def first_ci_run(ws: Path) -> None:
@@ -498,7 +560,7 @@ def main() -> int:
     if not GIT:
         print("git is required")
         return 1
-    for fn in (selection, ci_loop, commit_guard, first_ci_run):
+    for fn in (selection, ci_loop, commit_guard, first_ci_run, local_base):
         ws = Path(tempfile.mkdtemp(prefix="aeom-012-"))
         try:
             fn(ws)

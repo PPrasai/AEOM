@@ -564,6 +564,7 @@
       "per check": "parallel, inputs, cache, retry, capability_cmd are opt-in"
     },
     "per_project_pin": "project.json#aeom_rules: the planning gates (scope sign-off, coverage per cell/invariant/scenario, toolchain proof, cold read, locked specs) apply at 11 and above. A project planned earlier is not held to them until it raises the pin.",
-    "per_run": "build_gate.py --no-reuse, --keep-going"
+    "per_run": "build_gate.py --no-reuse, --keep-going",
+    "per_project_impact": "AIP-aeom-core-012: test selection is on only for a project with .aeom/impact.json. Without it every check runs everything. Per check: \"select\": \"impact\" and \"ci\": true are opt-in in build.json; removing them turns selection, or taking CI's result, off for that check alone."
   }
 }

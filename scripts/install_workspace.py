@@ -45,9 +45,9 @@ def hook_cmd(mode: str) -> str:
 
 def aeom_hooks() -> dict:
     return {
-        "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
                         "hooks": [{"type": "command", "command": hook_cmd("pre"), "timeout": 30}]}],
-        "PostToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "PostToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
                          "hooks": [{"type": "command", "command": hook_cmd("post"), "timeout": 320}]}],
         "Stop": [{"hooks": [{"type": "command", "command": hook_cmd("stop"), "timeout": 1800}]}],
     }
