@@ -22,11 +22,15 @@ harnesses for long-running agents*, 2025].
 
 ## Procedure (per capability, or per item set)
 
-1. Confirm `build_gate.py --stage full` is green for this commit; if not, return immediately — do
-   not evaluate a red build. A check already green on the same tree is reused, so this costs
-   seconds after the implementer's green run (AIP-aeom-core-011).
-2. Start the app (`build.json#init`) and open `base_url`. Open the browser console and network
-   panel (or capture them in the script) **before** the first interaction.
+1. Note the commit you judge (`git rev-parse HEAD`, on a clean tree) and write it at the top of
+   the evidence report. You usually start together with the reviewers while the gate still runs
+   (`playbooks/implement.md` §2d). Before your first verdict, confirm `build_gate.py --stage full`
+   is green for that commit. If it is red, record nothing and return: do not evaluate a red build.
+   A check already green on the same tree is reused, so this costs seconds after the
+   implementer's green run (AIP-aeom-core-011).
+2. Start the app (`build.json#init`) at once, while the gate runs (warm start), and open
+   `base_url`. Open the browser console and network panel (or capture them in the script)
+   **before** the first interaction.
 3. For each acceptance item: perform the `steps` exactly as a user would, observe the `then`.
    Then probe around it:
    - **States:** force loading, empty, error (401/403/429/5xx/timeout via the recorded error
@@ -49,7 +53,8 @@ harnesses for long-running agents*, 2025].
 4. Write the evidence: `.aeom/evidence/eval-<CAP>-<UTC>.md` with, per item: verdict, what was
    done, what was observed, console/network counts, screenshot paths. For failures: exact
    reproduction steps and the observed vs expected outcome.
-5. Record each verdict: `python aeom/scripts/acceptance.py mark --project <dir> --item AC-… (--pass|--fail) --evidence .aeom/evidence/eval-….md --actor "evaluator:<model>"`. Evaluate a committed tree: `mark` stores the git commit with the verdict, and a PASS whose slice's files change later is stale. Before the final `--stage done`, run `acceptance.py stale --project <dir>` and re-run every item it lists (DIS-gymkhata-009 P-9).
+5. Record each verdict: `python aeom/scripts/acceptance.py mark --project <dir> --item AC-… (--pass|--fail) --evidence .aeom/evidence/eval-….md --actor "evaluator:<model>" --commit <the commit you judged>`. Evaluate a committed tree: `mark` stores the judged commit with the verdict (HEAD without `--commit`), and a PASS whose slice's files change later is stale. `--commit` refuses a PASS whose report does not name that commit. Before the final `--stage done`, run `acceptance.py stale --project <dir>` and re-run every item it lists (DIS-gymkhata-009 P-9).
+   **Re-check after review fixes (implement.md §2d):** evaluate only the items `acceptance.py recheck --since <the commit you judged>` lists; the others keep their verdict.
    `mark --pass` is refused while the tree has uncommitted or untracked product files: commit first (F-7).
    **Release pass (F-7, P-23):** shared files (message catalogues, shells) change in nearly every slice, so earlier
    evaluator-only verdicts go stale again and again. Do not chase them slice by slice. When the last slice is built,

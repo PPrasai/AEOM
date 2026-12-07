@@ -465,6 +465,25 @@ def planning(ws: Path) -> None:
           li.stdout + add_frozen.stderr + add_open.stdout + add_open.stderr)
 
 
+def increment_freeze(ws: Path) -> None:
+    """PetCare 2026-12-07: an increment is reviewed and frozen (playbooks/increment.md §3), so the ledger must accept
+    an INC id. The ledger schema's id pattern lacked INC, and submit_for_review failed schema validation."""
+    proj = t.make_project(ws)
+    inc = proj / ".aeom" / "INC-demo-001.md"
+    inc.write_text(art("INC-demo-001", "increment", "draft", ["PO-demo-001"],
+                       "## 1. Problem\nExport lacks a date column.\n", extra="change_class: new_wish\n"),
+                   encoding="utf-8")
+    ct = lambda trig: run(str(S / "check_transition.py"), "--artifact", str(inc), "--trigger", trig,
+                          "--actor", "tester", "--attest", "--rationale", "self-test")
+    out = [ct(x) for x in ("submit_for_review", "all_reviews_approve", "freeze")]
+    led = json.loads((proj / ".aeom" / "ledger.json").read_text())
+    states = [e["to_state"] for e in led["entries"] if e["artifact_id"] == "INC-demo-001"]
+    check("an INC draft goes submit_for_review -> all_reviews_approve -> freeze through check_transition",
+          all(r.returncode == 0 for r in out) and states == ["review", "approved", "frozen"]
+          and "state: frozen" in inc.read_text(encoding="utf-8"),
+          " | ".join((r.stdout + r.stderr)[-300:] for r in out) + str(states))
+
+
 def knowledge_and_tools(ws: Path) -> None:
     kd = ws / "knowledge"
     (kd / "gotchas").mkdir(parents=True)
@@ -710,7 +729,7 @@ def parallel(ws: Path) -> None:
 
 
 def main() -> int:
-    for fn in (gate_runner, planning, knowledge_and_tools, parallel):
+    for fn in (gate_runner, planning, increment_freeze, knowledge_and_tools, parallel):
         ws = Path(tempfile.mkdtemp(prefix="aeom-011-"))
         try:
             fn(ws)

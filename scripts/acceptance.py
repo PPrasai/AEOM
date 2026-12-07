@@ -11,9 +11,10 @@ Usage:
     python acceptance.py validate --project <dir> [--json]        # schema, coverage, hash, placeholders
     python acceptance.py seal     --project <dir>                 # write suite_hash into the ACC (draft/revise only)
     python acceptance.py mark     --project <dir> --item AC-001 (--pass|--fail)
-                                  --evidence <path> --actor <who> [--live] [--notes <text>]
+                                  --evidence <path> --actor <who> [--live] [--notes <text>] [--commit <sha judged>]
     python acceptance.py status   --project <dir> [--capability CAP-001] [--require-live] [--json]
     python acceptance.py stale    --project <dir> [--json]        # PASSes older than a later change to their slice
+    python acceptance.py recheck  --project <dir> --since <sha> [--json]   # which verdicts judged at <sha> a fix reaches
     python acceptance.py add-items --project <dir> --from-increment <INC-….md>   # fold a frozen increment's items in
     python acceptance.py evidence-check --project <dir> --file <doc> [<doc> …] [--section "<heading text>"]
 
@@ -39,6 +40,14 @@ Deterministic rules enforced here:
     whose first-PASS commit this history lacks counts any later change; build_gate exempts items whose named test file
     a passing check `covers` in the same `--stage done` run. Evaluator-only items get one pass on the release commit
     (playbooks/evaluate.md).
+  * Judging in parallel (implement.md §2d, 2026-12-07): `mark --commit <sha>` records the verdict against the commit
+    the evaluator judged, even when HEAD has moved on since (review fixes merged meanwhile); it must be HEAD or in
+    HEAD's history, and a PASS whose text evidence report does not name it is refused. `recheck --since <sha>` lists
+    the verdicts judged at <sha> that the changes since can reach: a failed one; a test-backed one whose test changed
+    or is picked by impact selection (.aeom/impact.json); an evaluator-only one whose slice_paths match a changed file,
+    else whose capability has a picked test. Anything it cannot link to files (no impact.json, a test outside
+    impact.json#specs, a capability with no scripted item, selection falling back to every test) is listed too.
+    It narrows the re-check only: `stale_passes` and the done gate still judge every verdict by its commit.
 
   * (AIP-aeom-core-011) Coverage is also computed per scope-matrix cell, contract invariant and quality scenario:
     every in-scope cell of .aeom/scope_matrix.json needs a must item naming it in `scope_cells`; every contract
@@ -540,6 +549,108 @@ def cmd_stale(proj: Path, as_json: bool) -> int:
     return 1 if rows else 0
 
 
+def recheck(proj: Path, suite: dict, suite_file: Path, since: str) -> dict:
+    """The verdicts judged at `since` that the changes since can reach (implement.md §2d). Deterministic: git and
+    impact selection only. Conservative: what it cannot link to files is listed for a re-check."""
+    sha = (_git(proj, "rev-parse", "--verify", "--quiet", f"{since}^{{commit}}") or "").strip()
+    if not sha:
+        lib.die(f"--since {since}: not a commit in {proj}")
+    head, _ = git_head(proj)
+    if head is None:
+        lib.die("the project is not a git repository: verdicts are not tied to commits")
+    if sha != head and not _is_ancestor(proj, sha, head):
+        lib.die(f"--since {since}: not in HEAD's history")
+    changed = _changed(proj, sha, None)
+    if changed is None:
+        lib.die(f"git could not diff {sha[:12]} against the working tree")
+    changed |= set(_dirty_files(proj))                  # untracked product files are changes too
+    status = suite.get("status") or {}
+    judged = [it for it in suite["items"] if (status.get(it["id"]) or {}).get("commit") == sha]
+    others = sum(1 for i, st in status.items() if st.get("commit") and st.get("commit") != sha)
+    out = {"since": sha, "head": head, "changed": sorted(changed), "items": [], "other_verdicts": others}
+    if not judged:
+        return out
+
+    import impact
+    cfg = impact.load_cfg(proj) if changed else None
+    sel = impact.select(proj, cfg, sha) if cfg else None
+    picked = set((sel or {}).get("selected") or {})
+    order, slice_paths = load_slices(suite_file, suite)
+    slice_of = {i: name for name, members in order for i in members}
+
+    def test_of(it: dict) -> str:
+        path = (it.get("check") or "").split("::", 1)[0].strip()
+        return path if path and (proj / path).is_file() else ""
+
+    def scripted_reach(path: str) -> tuple[bool | None, str]:
+        """(True/False, why) when the adapter can tell whether the change reaches the test, (None, why) when not."""
+        if path in changed:
+            return True, f"its test {path} changed"
+        if cfg is None:
+            return None, "no .aeom/impact.json: the files a test reaches are unknown"
+        if not impact.match(path, cfg.get("specs", [])):
+            return None, f"{path} is not in impact.json#specs: the files it reaches are unknown"
+        if sel["fallback"]:
+            return True, f"selection picks every test ({sel['unmapped'][0]} is accounted for by nothing)"
+        if path in picked:
+            r = sel["selected"][path][0]
+            return True, f"impact selection picks {path} ({r['rule']}: {r['trigger']})"
+        return False, f"impact selection does not pick {path}"
+
+    by_cap: dict[str, list[str]] = {}
+    for it in suite["items"]:
+        if test_of(it):
+            by_cap.setdefault(it["capability"], []).append(test_of(it))
+
+    for it in judged:
+        st = status[it["id"]]
+        if not st.get("passes"):
+            row = (True, f"FAIL at {sha[:12]}: re-check it on the fix")
+        elif not changed:
+            row = (False, "nothing changed since")
+        elif test_of(it):
+            hit, why = scripted_reach(test_of(it))
+            row = (hit is not False, why)
+        elif slice_of.get(it["id"]) in slice_paths:
+            globs = slice_paths[slice_of[it["id"]]]
+            hits = sorted(f for f in changed if any(fnmatch.fnmatch(f, g) for g in globs))
+            row = ((True, f"its slice's slice_paths match {', '.join(hits[:3])}") if hits
+                   else (False, "no changed file matches its slice's slice_paths"))
+        elif not by_cap.get(it["capability"]):
+            row = (True, f"{it['capability']} has no scripted item linking it to files")
+        else:
+            reach = [scripted_reach(p) for p in by_cap[it["capability"]]]
+            hit = next((w for h, w in reach if h is not False), None)
+            row = ((True, f"{it['capability']}: {hit}") if hit
+                   else (False, f"none of {it['capability']}'s tests is reached by the change"))
+        out["items"].append({"id": it["id"], "capability": it["capability"], "recheck": row[0], "why": row[1]})
+    return out
+
+
+def cmd_recheck(proj: Path, since: str, as_json: bool) -> int:
+    res, ctx = validate(proj)
+    if not ctx or any(r["level"] == "FAIL" for r in res):
+        for r in res:
+            if r["level"] == "FAIL":
+                print(f"FAIL: {r['msg']}")
+        return 1
+    out = recheck(proj, ctx["suite"], ctx["path"], since)
+    todo = [r for r in out["items"] if r["recheck"]]
+    if as_json:
+        print(json.dumps(out, indent=2))
+    else:
+        print(f"since {out['since'][:12]} (HEAD {out['head'][:12]}): {len(out['changed'])} product file(s) changed, "
+              f"{len(out['items'])} verdict(s) judged at that commit")
+        for r in out["items"]:
+            print(f"  {'RECHECK' if r['recheck'] else 'KEEP   '}  {r['id']} ({r['capability']}): {r['why']}")
+        if out["other_verdicts"]:
+            print(f"NOTE: {out['other_verdicts']} verdict(s) were judged at other commits: `acceptance.py stale` "
+                  f"judges those")
+        print(f"RESULT: {len(todo)} item(s) to re-check; the rest keep their verdict at {out['since'][:12]} "
+              f"(the done gate still checks every verdict against its commit)")
+    return 1 if todo else 0
+
+
 def _write_suite(path: Path, suite: dict) -> None:
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(suite, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -583,7 +694,7 @@ def cmd_evidence_check(proj: Path, files: list[str], section: str | None = None)
 
 
 def cmd_mark(proj: Path, item: str, passed: bool, evidence: str, actor: str,
-             live: bool, notes: str) -> int:
+             live: bool, notes: str, judged: str | None = None) -> int:
     res, ctx = validate(proj)
     fails = [r for r in res if r["level"] == "FAIL"]
     if fails or not ctx:
@@ -608,6 +719,18 @@ def cmd_mark(proj: Path, item: str, passed: bool, evidence: str, actor: str,
                     f"{' …' if len(missing) > 8 else ''}. Capture them (or correct the names) before a PASS.")
     if live and not items[item].get("requires_live"):
         print(f"WARN: {item} does not require live; recording live_passed anyway")
+    head, _ = git_head(proj)
+    if judged:                                 # the commit the evaluator judged (implement.md §2d)
+        sha = (_git(proj, "rev-parse", "--verify", "--quiet", f"{judged}^{{commit}}") or "").strip()
+        if not sha or head is None:
+            lib.die(f"--commit {judged}: not a commit of this project's git history")
+        if sha != head and not _is_ancestor(proj, sha, head):
+            lib.die(f"--commit {judged}: not HEAD and not in HEAD's history — evaluate a commit of this branch")
+        if passed and ev.is_file() and ev.suffix.lower() in (".md", ".txt", ".json", ".log", ".html") \
+                and sha[:7] not in ev.read_text(encoding="utf-8", errors="replace"):
+            lib.die(f"the evidence report does not name the commit it judged ({sha[:7]}): write it in the report "
+                    f"before a PASS")
+        judged = None if sha == head else sha
 
     st = suite["status"].get(item, {"passes": False, "fail_count": 0, "first_verdict": None})
     st.setdefault("fail_count", 0)
@@ -626,7 +749,7 @@ def cmd_mark(proj: Path, item: str, passed: bool, evidence: str, actor: str,
         st["evidence"] = str(ev)
     if notes:
         st["notes"] = notes
-    commit, dirty = git_head(proj)
+    commit, dirty = (judged, False) if judged else git_head(proj)
     if passed and commit and dirty:            # F-7: a PASS judges a commit, never uncommitted or untracked work
         files = _dirty_files(proj)
         lib.die(f"the working tree has uncommitted or untracked product files ({', '.join(files[:5])}"
@@ -636,6 +759,9 @@ def cmd_mark(proj: Path, item: str, passed: bool, evidence: str, actor: str,
     st["dirty"] = dirty
     if passed and commit and not st.get("first_pass_commit"):
         st["first_pass_commit"] = commit       # fixes the slice's build window (stale_passes)
+    if judged:
+        print(f"NOTE: recorded against the judged commit {judged[:12]}, not HEAD {head[:12]}: `acceptance.py "
+              f"recheck --since {judged[:12]}` lists the verdicts the changes since can reach")
     if commit is None:
         print("WARN: the project is not a git repository — this verdict is not tied to a commit (P-9)")
     elif dirty:
@@ -739,7 +865,9 @@ def cmd_status(proj: Path, capability: str | None, require_live: bool, as_json: 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("command", choices=["init", "validate", "seal", "mark", "status", "stale", "add-items",
-                                        "evidence-check"])
+                                        "evidence-check", "recheck"])
+    ap.add_argument("--commit", help="mark: the commit the evaluator judged (default HEAD)")
+    ap.add_argument("--since", help="recheck: the commit the verdicts were judged at")
     ap.add_argument("--file", nargs="+", help="evidence-check: the documents (a spec, an evaluation) to check")
     ap.add_argument("--section", help="evidence-check: only the part under the first heading containing this text")
     ap.add_argument("--from-increment", help="add-items: the frozen INC artifact whose items to fold in")
@@ -770,6 +898,10 @@ def main() -> int:
         return cmd_status(proj, a.capability, a.require_live, a.as_json)
     if a.command == "stale":
         return cmd_stale(proj, a.as_json)
+    if a.command == "recheck":
+        if not a.since:
+            lib.die("recheck needs --since <the commit the verdicts were judged at>")
+        return cmd_recheck(proj, a.since, a.as_json)
     if a.command == "add-items":
         if not a.from_increment:
             lib.die("add-items needs --from-increment <INC-….md>")
@@ -781,7 +913,7 @@ def main() -> int:
     if a.command == "mark":
         if not a.item or not a.evidence or not a.actor or not (a.passed or a.failed):
             lib.die("mark needs --item, (--pass|--fail), --evidence and --actor")
-        return cmd_mark(proj, a.item, a.passed, a.evidence, a.actor, a.live, a.notes)
+        return cmd_mark(proj, a.item, a.passed, a.evidence, a.actor, a.live, a.notes, a.commit)
     return 1
 
 
