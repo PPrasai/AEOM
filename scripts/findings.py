@@ -81,6 +81,8 @@ def escalations(proj: Path) -> list[dict]:
             out[e["id"]].update(open=False, outcome=e.get("outcome"), answered=e.get("ts"), by=e.get("owner"))
         elif e.get("event") == "correct" and e.get("id") in out and not out[e["id"]]["open"]:
             out[e["id"]].update(by=e.get("owner"), corrected=e.get("ts"))
+        elif e.get("event") == "context" and e.get("id") in out:
+            out[e["id"]]["why"] = e.get("why")
     return list(out.values())
 
 
@@ -94,7 +96,7 @@ def decision_types() -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["add", "list", "stats", "forward", "escalate", "answer", "correct"])
+    ap.add_argument("command", choices=["add", "list", "stats", "forward", "escalate", "answer", "correct", "context"])
     ap.add_argument("--project", required=True)
     ap.add_argument("--slice", dest="slice_name")
     ap.add_argument("--sprint")
@@ -108,6 +110,9 @@ def main() -> int:
     ap.add_argument("--decision-type")
     ap.add_argument("--question")
     ap.add_argument("--default", help="escalate: what you will do if the owner does not answer (the owner board shows it)")
+    ap.add_argument("--why", help="escalate (required), context: why the owner must decide this, in plain words a "
+                    "person new to the build understands: what the thing is, what the plan says or misses, what each "
+                    "answer changes (the owner board shows it)")
     ap.add_argument("--id")
     ap.add_argument("--outcome", choices=OUTCOMES)
     ap.add_argument("--owner")
@@ -178,19 +183,34 @@ def main() -> int:
     if c == "escalate":
         types = decision_types()
         if not (a.decision_type and a.question and a.actor):
-            lib.die("escalate needs --decision-type, --question and --actor")
+            lib.die("escalate needs --decision-type, --question, --why and --actor")
+        if len((a.why or "").strip()) < 40:
+            lib.die("escalate needs --why: two or three plain sentences on why the owner must decide this (what the "
+                    "thing is, what the plan says or misses, what each answer changes). The owner cannot answer a "
+                    "question without it (owner 2026-12-08)")
         if types and a.decision_type not in types:
             lib.die(f"--decision-type must be one of {types} (governance_rules.json#decision_rights)")
         with lib.file_lock(proj / ".aeom" / "escalations.jsonl"):
             n = len(escalations(proj)) + 1
             rec = {"event": "raise", "id": f"ESC-{n:03d}", "ts": lib.utc_now(), "decision_type": a.decision_type,
-                   "question": a.question, "actor": a.actor}
+                   "question": a.question, "why": a.why.strip(), "actor": a.actor}
             if (a.default or "").strip():
                 rec["default"] = a.default.strip()
             lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", rec)
         print(f"OK: ESC-{n:03d} raised ({a.decision_type}). This decision is the owner's: ask, and wait for the answer"
               + (f"; until then the default applies where the rules allow: {rec['default']}" if "default" in rec else ".")
               )
+        return 0
+
+    if c == "context":
+        if not (a.id and len((a.why or "").strip()) >= 40 and a.actor):
+            lib.die("context needs --id, --why (two or three plain sentences) and --actor")
+        e = next((x for x in escalations(proj) if x["id"] == a.id), None)
+        if e is None or not e["open"]:
+            lib.die(f"{a.id} is not an open escalation")
+        lib.append_jsonl(proj / ".aeom" / "escalations.jsonl", {
+            "event": "context", "id": a.id, "ts": lib.utc_now(), "why": a.why.strip(), "actor": a.actor})
+        print(f"OK: {a.id} context recorded; the owner board shows it at the next snapshot")
         return 0
 
     owner_of_record = str(lib.project_config(proj).get("owner") or "").strip()

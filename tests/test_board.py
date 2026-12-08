@@ -45,11 +45,20 @@ def main() -> int:
         lib.append_jsonl(lib.evidence_dir(proj) / "sessions.jsonl", {"session": 1, "hours": 2.5})
         import findings
         dt = (findings.decision_types() or ["scope_change"])[0]
+        r = run("findings.py", "escalate", "--project", str(proj), "--decision-type", dt, "--question", "Ship X?",
+                "--actor", "h", "--default", "build without X")
+        check("escalate without --why is refused (the owner needs the context)", r.returncode != 0
+              and "--why" in r.stdout + r.stderr, r.stdout + r.stderr)
+        why = "X is in the design but not in the contract; shipping it means a contract change."
         run("findings.py", "escalate", "--project", str(proj), "--decision-type", dt, "--question", "Ship X?",
-            "--actor", "h", "--default", "build without X")
+            "--why", why, "--actor", "h", "--default", "build without X")
         rows = lib.read_jsonl(a / "escalations.jsonl")
-        check("escalate --default is stored with the question", rows and rows[-1].get("default") == "build without X",
-              str(rows))
+        check("escalate --default and --why are stored with the question", rows and rows[-1].get("default") ==
+              "build without X" and rows[-1].get("why") == why, str(rows))
+        newer = "X is on the design board only; the frozen contract has no command for it, so it needs your yes."
+        r = run("findings.py", "context", "--project", str(proj), "--id", "ESC-001", "--why", newer, "--actor", "h")
+        check("context replaces the why of an open escalation", r.returncode == 0
+              and findings.escalations(proj)[0].get("why") == newer, r.stdout + r.stderr)
         lib.append_jsonl(a / "defects.jsonl", {"event": "open", "id": "DEF-001", "ts": "x", "severity": "major",
                                                "title": "Broken list"})
         r = run("board.py", "roadmap", "--project", str(proj), "--id", "S1", "--state", "now")
@@ -68,6 +77,7 @@ def main() -> int:
               and isinstance(s.get("elapsed_h"), float), r.stdout[-600:] + r.stderr)
         check("snapshot: the owner's questions with their default, the open majors, the roadmap",
               [w["id"] for w in d.get("waiting", [])] == ["ESC-001"] and d["waiting"][0]["default"] == "build without X"
+              and d["waiting"][0]["why"] == newer and d["waiting"][0]["decision_type"] == dt
               and [b["id"] for b in d.get("blockers", [])] == ["DEF-001"]
               and [x["state"] for x in d.get("roadmap", [])] == ["done", "now"], json.dumps(d)[:600])
         r = run("board.py", "snapshot", "--project", str(proj))

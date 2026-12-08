@@ -99,8 +99,9 @@ def acceptance_part(proj: Path) -> dict | None:
 
 def waiting_part(proj: Path) -> list[dict]:
     import findings
-    return [{"id": e["id"], "question": e.get("question", ""), "since": e.get("ts"),
-             "default": e.get("default")} for e in findings.escalations(proj) if e.get("open")]
+    return [{"id": e["id"], "question": e.get("question", ""), "why": e.get("why"), "since": e.get("ts"),
+             "decision_type": e.get("decision_type"), "default": e.get("default")}
+            for e in findings.escalations(proj) if e.get("open")]
 
 
 def blockers_part(proj: Path) -> list[dict]:

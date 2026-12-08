@@ -88,12 +88,13 @@ def escalations_and_defects(ws: Path) -> None:
     proj = t.make_project(ws)
     f = ["findings.py"]
     run(*f, "escalate", "--project", str(proj), "--decision-type", "scope_change", "--question", "q?",
-        "--actor", "harness")
+        "--why", "A self-test question; the plan says nothing either way here.", "--actor", "harness")
     rows = lib.read_jsonl(proj / ".aeom" / "escalations.jsonl")
     if not rows:     # the decision-type list may differ: take the first owner row
         dt = json.loads((AEOM / "harness" / "governance_rules.json").read_text(encoding="utf-8"))
         first = next(r["id"] for r in dt["decision_rights"]["rows"] if r["decides"] != "agents")
-        run(*f, "escalate", "--project", str(proj), "--decision-type", first, "--question", "q?", "--actor", "h")
+        run(*f, "escalate", "--project", str(proj), "--decision-type", first, "--question", "q?",
+            "--why", "A self-test question; the plan says nothing either way here.", "--actor", "h")
     r = run(*f, "answer", "--project", str(proj), "--id", "ESC-001", "--outcome", "approved_unchanged",
             "--owner", "Pratik Prasai", "--said", "I accept")
     check("findings answer: a name other than project.json#owner is refused", r.returncode != 0 and
