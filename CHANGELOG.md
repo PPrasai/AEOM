@@ -47,6 +47,90 @@ The workspace runs several live services on one server: a web server config, a d
 
 ---
 
+## 2026-12-07 — Don't wait; judge in parallel; readiness flags an unbound e2e check (instructions changed)
+
+The owner, 2026-12-06: "I am still not satisfied with the implementation speed. Since we spend so much time on
+planning stage, the implementation should be very fast!" and "DON'T WAIT, are the golden words." In PetCare PR 2a
+two thirds of the build was judging, run one stage after another (review, fixes, targeted checks, evaluator), each a
+cold start. A PetCare toolchain proof also ran the whole e2e suite locally for 3457 s, because its e2e check lacked
+`"select": "impact"` and `"ci": true` and nothing flagged it. Re-read `aeom/CLAUDE.md`: one bullet is new.
+
+### What a running build sees
+
+1. **A new rule, `GOV-dont-wait`** (`harness/governance_rules.json#dont_wait`, README invariant 8). Never idle on an
+   owner answer, CI, the heavy lock or a background agent while another task is unblocked. Park the question with
+   `findings.py escalate … --default "<what you do meanwhile>"` and start the unblocked work. Only freezes, high-tier
+   approvals, merges and the implementation start wait for the owner. A report of "waiting for X" names the work
+   running meanwhile.
+2. **Judge in parallel** (`playbooks/implement.md` §2d, also §2 steps 4–7, §2a, `evaluate.md`, both skills).
+   - On a committed tree (commit A), start the review, the evaluator and the gate in one message.
+   - The evaluator starts the app while the gate runs, names A in its report, and records verdicts with
+     `acceptance.py mark … --commit A` only once the gate is green on A.
+   - Review fixes never move the evaluator's tree: they go in a worktree from A, or start when the evaluator returns.
+   - After the fixes (B), `acceptance.py recheck --project <dir> --since A` lists the verdicts the fixes can reach,
+     and the evaluator re-checks only those.
+3. **`acceptance.py mark --commit <sha>`** (optional) records the verdict against the commit judged, even when HEAD
+   has moved since. It refuses a commit outside HEAD's history, and a PASS whose text evidence does not name the
+   commit. Without `--commit`, nothing changes.
+4. **`acceptance.py recheck --since <sha>`** is new. For each verdict judged at that commit it prints RECHECK or KEEP,
+   with the reason: every FAIL is listed; a test-backed item is listed when its test changed or impact selection
+   picks it; an evaluator-only item when its `slice_paths` match, or else when a test of its capability is picked;
+   anything it cannot link to files is listed too. Exit 1 when something needs a re-check. `stale` and the done gate
+   are unchanged: no verdict stands on code that changed after it.
+5. **Readiness warns** (never fails) when `.aeom/impact.json#ci` is configured and a full-stage check that runs e2e
+   specs (its `covers` match `impact.json#specs`, or its cmd holds `{specs}`) lacks `"ci": true`, `"select":
+   "impact"` or `{specs}`. `build_session.py start` and `toolchain-proof` print the same warning.
+6. **Increments can now be frozen through `check_transition.py`.** The ledger schema's artifact id pattern lacked
+   `INC`, so `--trigger submit_for_review` on an `INC-…` failed schema validation (PetCare, 2026-12-07). The front-matter
+   schema already allowed it.
+
+### What planning sees
+
+Readiness may print the new WARN line. A planner binding build.json for a project with `impact.json#ci` gives the
+e2e check `"select": "impact"`, `"ci": true` and `{specs}` in its cmd. Projects whose slices are large may declare
+`slice_paths` in `slices.json` so `recheck` can tell evaluator-only items apart.
+
+### What to do now
+
+- Orchestrators: from your next capability or slice close, follow `implement.md` §2d. Tell evaluators to pass
+  `--commit <judged sha>` and to write that sha in their report.
+- If readiness warns about the impact binding, the owner (or a planning step, since build.json is locked during a
+  build) adds the missing keys to the check.
+- An INC planned before this change was approved in the ACC change rationale: freeze it through `check_transition.py`
+  after upgrading (`submit_for_review`, `all_reviews_approve`, `freeze`).
+- After a merge of this change, run the five self-tests; `test_aip012.py` has 13 new checks, `test_aip011.py` one.
+
+### Who is not affected
+
+Projects without `.aeom/impact.json` see no readiness change. A build that keeps the old sequential order still
+passes every gate: the scripts do not enforce an order, and they never did.
+
+---
+
+## 2026-12-06 — `board.py snapshot -h` no longer crashes
+
+The help texts of `--stage` and `--pct` (PR #10) held a bare `%`, which argparse reads as a format code, so
+`board.py snapshot -h` stopped with `TypeError: %i format: a real number is required, not dict`. The commands
+themselves always worked; only the help crashed. Found in GymKhata session 5, right after #10 went live.
+
+### What a running build sees
+
+Nothing, except that `board.py snapshot -h` prints its help.
+
+### What planning sees
+
+Nothing.
+
+### What to do now
+
+Nothing. `tests/test_board.py` now runs `-h` for every `board.py` command, so a help text cannot break it again.
+
+### Who is not affected
+
+Everyone who never asked `board.py snapshot` for its help.
+
+---
+
 ## 2026-12-06 — The owner board shows two percentages: the stage and the whole project
 
 A project in its last stage showed 100% on the board while most of the project was still ahead. The one number
