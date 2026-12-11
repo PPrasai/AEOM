@@ -1287,6 +1287,85 @@
       "recheck_misses": 0,
       "source": "gotchas/ui-interaction.md",
       "status": "observed_once"
+    },
+    {
+      "id": "KE-0047",
+      "claim": "When a normalisation step rewrites a legacy field into a new shape, check what old readers receive from the first deploy, not from the first client that writes the new shape (DIS-petcare-019).",
+      "type": "engineering",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "DIS-petcare-019"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "implement",
+          "review"
+        ],
+        "domain": [
+          "offline-sync"
+        ]
+      },
+      "scope": {},
+      "created": "2026-12-07",
+      "updated": "2026-12-07",
+      "recheck": "2027-06-05",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "gotchas/offline-sync.md",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0048",
+      "claim": "Wait for proof that the app has settled, never for a value that only looks stable. After a resize, a toggle or a route change, wait for the running animations (`document.getAnimations()` → `.finished`) before measuring layout. A column count that held for several frames passed 8/8 locally and failed on CI's slower machines (DEF-petcare-013). After a save, wait on the save's response or the stored value (the IndexedDB outbox), not on a pill or counter the app updates without awaiting it (DEF-petcare-014). A sleep, a retry or a longer timeout is never the fix. Recipe: `recipes/ui-checks-playwright.md#settled`; prove it with `stability.py`.",
+      "type": "engineering",
+      "evidence": [],
+      "tags": {
+        "phase": [
+          "implement",
+          "review"
+        ],
+        "domain": [
+          "ui-interaction"
+        ]
+      },
+      "scope": {},
+      "created": "2026-12-07",
+      "updated": "2026-12-07",
+      "recheck": "2027-06-05",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "gotchas/ui-interaction.md",
+      "status": "hypothesis"
+    },
+    {
+      "id": "KE-0049",
+      "claim": "When a slice converts a control, list every existing test step that drives the old control, and never call those tests 'untouched' (DIS-petcare-020).",
+      "type": "engineering",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "DIS-petcare-020"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "implement",
+          "review"
+        ],
+        "domain": [
+          "ui-interaction"
+        ]
+      },
+      "scope": {},
+      "created": "2026-12-07",
+      "updated": "2026-12-07",
+      "recheck": "2027-06-05",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "gotchas/ui-interaction.md",
+      "status": "observed_once"
     }
   ]
 }

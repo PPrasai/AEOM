@@ -66,5 +66,7 @@ ETA and step as the orchestrator's estimate, with the time it was given.
 ## 4. Questions for the owner
 
 Raise a question with `findings.py escalate … --default "<what you will do if nobody answers>"`. The board shows
-it with its default, and the owner answers on the board or in the session. Keep working on the default where
-the rules allow (`feedback`: park with a default); freezes, build.json and acceptance edits still wait.
+it with its default, and the owner answers on the board or in the session. Then do not wait (`GOV-dont-wait`,
+`harness/governance_rules.json#dont_wait`): keep working on the default where the rules allow, and start the work
+that does not depend on the answer. Freezes, build.json and acceptance edits still wait. When the snapshot's step
+says something waits, it also names the work that runs meanwhile.

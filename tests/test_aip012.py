@@ -24,7 +24,7 @@ os.environ["PYTHONUTF8"] = "1"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_build_loop as t  # noqa: E402
-from test_aip011 import git, set_cfg, gate, names  # noqa: E402
+from test_aip011 import git, set_cfg, gate, names, frozen_acc  # noqa: E402
 
 S, PY = t.S, t.PY
 check, run = t.check, t.run
@@ -582,6 +582,106 @@ def gh_download_failure(ws: Path) -> None:
         impact.subprocess.run = real
 
 
+def readiness_binding(ws: Path) -> None:
+    """2026-12-07: readiness warns about an e2e check that runs the whole suite locally although CI runs it."""
+    proj, _ = setup(ws)
+
+    def binding() -> list[dict]:
+        r = run(str(S / "build_session.py"), "readiness", "--project", str(proj), "--json")
+        res = json.loads(r.stdout).get("results", []) if r.stdout.strip().startswith("{") else []
+        return [x for x in res if x["msg"].startswith("impact binding")]
+
+    b = binding()
+    check("readiness: a bound e2e check (select impact, ci, {specs}) is OK, no warning",
+          [x["level"] for x in b] == ["OK"] and "full/e2e" in b[0]["msg"], json.dumps(b))
+    unbound = {"name": "e2e", "cmd": f'"{PY}" record_args.py', "covers": ["tests/e2e/**"], "cache": False}
+    set_cfg(proj, checks={"fast": [{"name": "typecheck", "cmd": f'"{PY}" -c "print(0)"'}], "full": [unbound]})
+    b = binding()
+    check("readiness: with impact.json#ci, an e2e check (covers the specs) lacking ci, select and {specs} is a WARN "
+          "naming the fix", len(b) == 1 and b[0]["level"] == "WARN" and '"ci": true' in b[0]["msg"]
+          and '"select": "impact"' in b[0]["msg"] and "{specs}" in b[0]["msg"], json.dumps(b))
+    r = run(str(S / "build_session.py"), "readiness", "--project", str(proj), "--json")
+    check("readiness: the binding warning never fails readiness by itself",
+          not any(x["level"] == "FAIL" and x["msg"].startswith("impact binding")
+                  for x in json.loads(r.stdout).get("results", [])), r.stdout[-400:])
+    set_cfg(proj, checks={"fast": [{"name": "typecheck", "cmd": f'"{PY}" -c "print(0)"'}],
+                          "full": [dict(unbound, cmd=f'"{PY}" record_args.py {{specs}}', select="impact")]})
+    b = binding()
+    check("readiness: only the missing part is named (ci)", len(b) == 1 and '"ci": true' in b[0]["msg"]
+          and '"select"' not in b[0]["msg"], json.dumps(b))
+    cfg = json.loads((proj / ".aeom" / "impact.json").read_text())
+    cfg.pop("ci")
+    (proj / ".aeom" / "impact.json").write_text(json.dumps(cfg))
+    check("readiness: without impact.json#ci there is nothing to bind (no warning)", binding() == [])
+
+
+def parallel_judging(ws: Path) -> None:
+    """2026-12-07 (implement.md §2d): the evaluator judges commit A while review fixes land; its verdicts name A, and
+    `acceptance.py recheck --since A` lists only the verdicts the fixes can reach."""
+    proj, _ = setup(ws)
+    P = ["--project", str(proj)]
+    item = lambda i, cap, cat, vb, **kv: {"id": i, "capability": cap, "category": cat, "title": f"item {i} shows",
+                                         "when": "WHEN it runs", "then": "THE SYSTEM SHALL show it",
+                                         "steps": ["open it"], "verify_by": vb, "priority": "must", **kv}
+    suite = {"suite_version": "1.0.0", "project": "demo", "acc_artifact": "ACC-demo-001", "status": {}, "items": [
+        item("AC-001", "CAP-001", "functional", "evaluator_browser", requires_live=True),
+        item("AC-002", "CAP-001", "error_state", "evaluator_browser"),
+        item("AC-003", "CAP-002", "functional", "e2e_test", check="tests/e2e/settings.spec.ts"),
+        item("AC-004", "CAP-001", "functional", "e2e_test", check="tests/e2e/members.spec.ts"),
+        item("AC-005", "CAP-002", "empty_state", "evaluator_browser")]}
+    frozen_acc(proj, suite)
+    a = git(proj, "rev-parse", "HEAD")
+    ev = proj / ".aeom" / "evidence" / "eval.md"
+    ev.parent.mkdir(parents=True, exist_ok=True)
+    ev.write_text(f"Evaluated commit {a[:7]}\n")
+    mark = lambda i, *x: run(str(S / "acceptance.py"), "mark", *P, "--item", i, "--evidence", str(ev),
+                             "--actor", "evaluator", *x)
+    r = [mark(i, "--pass", "--commit", a) for i in ("AC-001", "AC-002", "AC-003", "AC-004")]
+    r.append(mark("AC-005", "--fail", "--commit", a))
+    check("mark --commit HEAD records verdicts as before", all(x.returncode == 0 for x in r),
+          " | ".join(x.stdout + x.stderr for x in r)[-600:])
+
+    write(proj, "src/shared/ui/Button.tsx", "export default 9;\n")     # a review fix: reaches members only
+    b = commit(proj, "review fix")
+    rc = run(str(S / "acceptance.py"), "recheck", *P, "--since", a, "--json")
+    out = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else {}
+    todo = sorted(x["id"] for x in out.get("items", []) if x["recheck"])
+    check("recheck: a fix that reaches one test lists its item, its capability's evaluator items and the FAIL, "
+          "and keeps the rest (AC-003, its CAP-002 sibling not reached)",
+          rc.returncode == 1 and todo == ["AC-001", "AC-002", "AC-004", "AC-005"], json.dumps(out)[:900])
+    why = {x["id"]: x["why"] for x in out.get("items", [])}
+    check("recheck: each row says why (selection rule, FAIL at the judged commit)",
+          "members.spec.ts" in why.get("AC-004", "") and "FAIL" in why.get("AC-005", ""), json.dumps(why))
+
+    ev.write_text("Evaluated, commit not written\n")
+    r = mark("AC-003", "--pass", "--commit", a)
+    check("mark --commit: a PASS whose evidence report does not name the judged commit is refused",
+          r.returncode != 0 and "does not name the commit" in (r.stdout + r.stderr), (r.stdout + r.stderr)[-300:])
+    ev.write_text(f"Evaluated commit {a[:7]}\n")
+    r = mark("AC-003", "--pass", "--commit", a)
+    st = json.loads((proj / ".aeom" / "acceptance" / "acceptance.json").read_text())["status"]["AC-003"]
+    check("mark --commit <older commit>: the verdict is recorded against the judged commit, not HEAD",
+          r.returncode == 0 and st["commit"] == a and st["commit"] != b and "recheck" in r.stdout,
+          r.stdout + r.stderr + json.dumps(st))
+    stale = json.loads(run(str(S / "acceptance.py"), "stale", *P, "--json").stdout or "{}")
+    check("the guarantee holds: a verdict on the judged commit is stale once its files changed (done gate)",
+          "AC-003" in [x["id"] for x in stale.get("stale", [])], json.dumps(stale)[:500])
+    git(proj, "checkout", "-q", "-b", "elsewhere", a)
+    write(proj, "src/shared/ui/Text.tsx", "export default 8;\n")
+    other = commit(proj, "a commit HEAD of main does not hold")
+    git(proj, "checkout", "-q", "main")
+    r = mark("AC-003", "--pass", "--commit", other)
+    check("mark --commit refuses a commit outside HEAD's history", r.returncode != 0
+          and "history" in (r.stdout + r.stderr), (r.stdout + r.stderr)[-300:])
+
+    write(proj, "src/lib/new_thing.ts", "export const y = 1;\n")      # nothing accounts for it: everything
+    rc = run(str(S / "acceptance.py"), "recheck", *P, "--since", a, "--json")
+    out = json.loads(rc.stdout) if rc.stdout.strip().startswith("{") else {}
+    check("recheck: a change selection cannot account for lists every verdict judged at that commit",
+          sorted(x["id"] for x in out.get("items", []) if x["recheck"]) == ["AC-001", "AC-002", "AC-003", "AC-004",
+                                                                           "AC-005"], json.dumps(out)[:900])
+
+
 def t_jsonl(p: Path) -> list[dict]:
     return [json.loads(x) for x in p.read_text().splitlines() if x.strip()] if p.exists() else []
 
@@ -590,7 +690,8 @@ def main() -> int:
     if not GIT:
         print("git is required")
         return 1
-    for fn in (selection, ci_loop, commit_guard, first_ci_run, local_base, gh_download_failure):
+    for fn in (selection, ci_loop, commit_guard, first_ci_run, local_base, gh_download_failure, readiness_binding,
+               parallel_judging):
         ws = Path(tempfile.mkdtemp(prefix="aeom-012-"))
         try:
             fn(ws)

@@ -23,6 +23,11 @@ readiness (the precondition gate for /start-implementation, and the last step of
   * a frozen acceptance suite that validates (acceptance.py);
   * a schema-valid .aeom/build.json;
   * external_deps.json whose fixtures are real captures (check_fixtures.py).
+It also warns (never fails) about a binding gap: with .aeom/impact.json#ci configured (AIP-aeom-core-012), a check of
+the full stage that runs e2e specs (its `covers` match impact.json#specs, or its cmd holds {specs}) without
+`"ci": true`, `"select": "impact"` and {specs} in its cmd runs the whole e2e suite locally at every full gate and
+toolchain proof (PetCare 2026-12-06: 3457 s). Readiness, not retrofit, is the home: impact.json is often added after a
+retrofit, and readiness runs at every session start.
 
 AIP-aeom-core-011, for a project pinned to aeom_rules >= 11, readiness also requires:
   * a valid scope matrix with the owner's current sign-off (scope_matrix.py);
@@ -115,6 +120,9 @@ def readiness(proj: Path) -> list[dict]:
         elif not errs:
             ok("build.json valid")
 
+    if cfg is not None:
+        res += impact_binding(proj, cfg)
+
     import check_baseline_coverage
     for r in check_baseline_coverage.coverage(proj):
         if r["level"] == "FAIL":
@@ -133,6 +141,43 @@ def readiness(proj: Path) -> list[dict]:
 
     if lib.rules_level(proj) >= lib.RULES_011:
         res += readiness_011(proj, cfg, ctx if (ctx and not afails) else None)
+    return res
+
+
+def impact_binding(proj: Path, cfg: dict) -> list[dict]:
+    """WARN for a full-stage e2e check that would run the whole suite locally although CI runs it (AIP-012)."""
+    import fnmatch
+    import impact
+    try:
+        icfg = impact.load_cfg(proj)
+    except SystemExit:
+        return [{"level": "WARN", "msg": "impact binding: .aeom/impact.json does not validate (impact.py status)"}]
+    if not icfg or not icfg.get("ci"):
+        return []
+    import build_gate
+    spec_globs = icfg.get("specs") or []
+    specs = impact.all_specs(proj, icfg)
+    res, bound = [], []
+    for group in build_gate.STAGE_GROUPS["full"]:
+        for c in (cfg.get("checks") or {}).get(group) or []:
+            covers = c.get("covers") or []
+            runs_e2e = "{specs}" in c["cmd"] or any(
+                fnmatch.fnmatch(f, g) for g in covers for f in [*specs, *spec_globs])
+            if not runs_e2e:
+                continue
+            missing = [m for m, ok in (('"ci": true', c.get("ci") is True),
+                                       ('"select": "impact"', c.get("select") == "impact"),
+                                       ("{specs} in its cmd", "{specs}" in c["cmd"])) if not ok]
+            if missing:
+                res.append({"level": "WARN", "msg": (
+                    f"impact binding: {group}/{c['name']} runs e2e specs but lacks {', '.join(missing)}. "
+                    f"impact.json#ci is configured, so CI runs the whole suite on every push; without these the "
+                    f"full gate and toolchain-proof run it all locally too (PetCare 2026-12-06: 3457 s). Fix: add "
+                    f"them to the check in build.json (playbooks/implement.md §2b, AIP-aeom-core-012)")})
+            else:
+                bound.append(f"{group}/{c['name']}")
+    if bound and not res:
+        res.append({"level": "OK", "msg": f"impact binding: {', '.join(bound)} select by impact and take CI's result"})
     return res
 
 
@@ -199,6 +244,9 @@ def cmd_toolchain_proof(proj: Path) -> int:
     root = proj / cfg.get("project_root", ".")
     if not root.exists():
         lib.die(f"project_root {root} does not exist — create the scaffold first (playbooks/produce.md)")
+    for r in impact_binding(proj, cfg):
+        if r["level"] == "WARN":
+            print(f"WARN: {r['msg']}")
     t = cfg.get("timeouts_s") or {}
     steps = []
     for name, tmo in (("init", t.get("init", 300)), ("smoke", t.get("smoke", 600))):
@@ -246,6 +294,9 @@ def cmd_start(proj: Path, actor: str, model: str | None, skip_init: bool) -> int
         for r in fails:
             print(f"FAIL: {r['msg']}")
         lib.die("not implementation-ready — refusing to start a build session")
+    for r in res:
+        if r["level"] == "WARN":
+            print(f"WARN: {r['msg']}")
     prev = lib.load_json(session_path(proj)) if session_path(proj).exists() else {}
     sess = {"active": True, "started": lib.utc_now(), "actor": actor, "model": model,
             "stop_blocks": 0, "session_count": int(prev.get("session_count", 0)) + 1}

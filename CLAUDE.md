@@ -15,6 +15,8 @@ You (the agent reading this) are operating inside an AEOM workspace. Your role i
 
 5. Read the project's `.aeom/project.json` for its profile (lightweight/standard/full) and apply the overrides in `aeom/harness/project_profiles.json`. Profiles never relax evidence tagging, state-machine enforcement, or high-tier governance.
 
+6. Run `python aeom/scripts/live_guard.py status`: what is already live and what is shared. Nothing you do may affect it; changes near it follow `playbooks/live_change.md` (snapshot before, `check` after, the owner runs or opens the window). Hook rule 9 refuses live-changing commands.
+
 ## Starting a new project
 
 ```
@@ -56,6 +58,7 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 - **One rule, one place:** state each rule once under a stable id and cite the id elsewhere. Brief implementers, reviewers and evaluators with a context pack (`context_pack.py build`), never the whole artifacts.
 - **Consult the knowledge base before work:** `knowledge.py pack --phase <phase>`; cite what you use; propose what you learn. Any agent proposes, the Knowledge Manager writes, the owner promotes a rule.
 - **QA** (`playbooks/qa.md`): failures are defects with a severity (`defects.py`). An open blocker makes every gate red: stop the build and tell the owner.
+- **Don't wait** (`GOV-dont-wait`, `harness/governance_rules.json#dont_wait`): never idle on an owner answer, CI, the heavy lock or a background agent while a next task is unblocked. Park the question with `--default`, start the unblocked work, and name it whenever you report a wait.
 - **Findings, not silence:** a plan gap an implementer may decide alone inside a frozen contract is logged with `findings.py add`. A decision that `governance_rules.json#decision_rights` gives to the owner is raised with `findings.py escalate`. Unsure which row applies: escalate.
 - **A change after release is classified first** (defect, gap, new wish). A new wish or small gap is planned as an Increment (`playbooks/increment.md`), not by reopening every frozen artifact.
 - **Switches:** each of these can be turned off alone (`governance_rules.json#switches`). Background lanes and parallel sprints are off until a project's `build.json` enables them. Parallel sprints run in worktrees from `worktree.py` (`playbooks/implement.md`, "Two implementers").
@@ -80,7 +83,7 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 - `implementation_complete` / `verification_passed` on a specification need green `build_gate.py` evidence from the project's `.aeom/evidence/`, run on the code the tree holds now (after any product edit, run the gate again; committing the same code is fine). Projects planned before AIP-007: run `retrofit_project.py` first.
 - **Test selection (AIP-aeom-core-012, projects with `.aeom/impact.json`):** run locally only the e2e tests the change can break (`impact.py select`, a check with `"select": "impact"`). CI runs everything once per push, and a `"ci": true` check takes CI's result at `--stage full` and later. After every push run `impact.py ci-check`. A test CI failed that selection missed turns every gate red until it is triaged (`impact.py triage`). A `missing_link` is fixed by describing the link as a rule that `impact.py verify-fix` accepts, never by widening (`playbooks/implement.md` §2b).
 - **Timing races** (`knowledge/recipes/ui-checks-playwright.md#settled`): a test waits for proof the app has settled (animations finished, the save's response, the stored value), never for a value that only looks stable. A sleep, a retry or a longer timeout is never the fix: `impact.py triage --cause env_timing` and `defects.py resolve` of a `test_race` refuse it. Before a PR, run `stability.py`: it repeats the e2e specs the branch can break, shared helpers included.
-- The harness self-tests are `python aeom/tests/test_build_loop.py`, `python aeom/tests/test_aip011.py`, `python aeom/tests/test_aip012.py`, `python aeom/tests/test_probation.py` and `python aeom/tests/test_board.py`; run all five after any change to `aeom/scripts/` or `aeom/hooks/`.
+- The harness self-tests are `python aeom/tests/test_build_loop.py`, `python aeom/tests/test_aip011.py`, `python aeom/tests/test_aip012.py`, `python aeom/tests/test_probation.py`, `python aeom/tests/test_board.py` and `python aeom/tests/test_live_guard.py`; run all six after any change to `aeom/scripts/` or `aeom/hooks/`.
 - Every change to the harness adds an entry to `aeom/CHANGELOG.md` in the same pull request: what a running build sees, what planning sees, what to do now. Running sessions learn of the change from that file.
 
 Scripts require: `pip install pyyaml jsonschema`.
