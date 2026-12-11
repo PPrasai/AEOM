@@ -15,6 +15,8 @@ You (the agent reading this) are operating inside an AEOM workspace. Your role i
 
 5. Read the project's `.aeom/project.json` for its profile (lightweight/standard/full) and apply the overrides in `aeom/harness/project_profiles.json`. Profiles never relax evidence tagging, state-machine enforcement, or high-tier governance.
 
+6. Run `python aeom/scripts/live_guard.py status`: what is already live and what is shared. Nothing you do may affect it; changes near it follow `playbooks/live_change.md` (snapshot before, `check` after, the owner runs or opens the window). Hook rule 9 refuses live-changing commands.
+
 ## Starting a new project
 
 ```
@@ -81,7 +83,7 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 - `implementation_complete` / `verification_passed` on a specification need green `build_gate.py` evidence from the project's `.aeom/evidence/`, run on the code the tree holds now (after any product edit, run the gate again; committing the same code is fine). Projects planned before AIP-007: run `retrofit_project.py` first.
 - **Test selection (AIP-aeom-core-012, projects with `.aeom/impact.json`):** run locally only the e2e tests the change can break (`impact.py select`, a check with `"select": "impact"`). CI runs everything once per push, and a `"ci": true` check takes CI's result at `--stage full` and later. After every push run `impact.py ci-check`. A test CI failed that selection missed turns every gate red until it is triaged (`impact.py triage`). A `missing_link` is fixed by describing the link as a rule that `impact.py verify-fix` accepts, never by widening (`playbooks/implement.md` §2b).
 - **Timing races** (`knowledge/recipes/ui-checks-playwright.md#settled`): a test waits for proof the app has settled (animations finished, the save's response, the stored value), never for a value that only looks stable. A sleep, a retry or a longer timeout is never the fix: `impact.py triage --cause env_timing` and `defects.py resolve` of a `test_race` refuse it. Before a PR, run `stability.py`: it repeats the e2e specs the branch can break, shared helpers included.
-- The harness self-tests are `python aeom/tests/test_build_loop.py`, `python aeom/tests/test_aip011.py`, `python aeom/tests/test_aip012.py`, `python aeom/tests/test_probation.py` and `python aeom/tests/test_board.py`; run all five after any change to `aeom/scripts/` or `aeom/hooks/`.
+- The harness self-tests are `python aeom/tests/test_build_loop.py`, `python aeom/tests/test_aip011.py`, `python aeom/tests/test_aip012.py`, `python aeom/tests/test_probation.py`, `python aeom/tests/test_board.py` and `python aeom/tests/test_live_guard.py`; run all six after any change to `aeom/scripts/` or `aeom/hooks/`.
 - Every change to the harness adds an entry to `aeom/CHANGELOG.md` in the same pull request: what a running build sees, what planning sees, what to do now. Running sessions learn of the change from that file.
 
 Scripts require: `pip install pyyaml jsonschema`.

@@ -531,7 +531,13 @@ def gh_ci(proj: Path, ci: dict, sha: str) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix="aeom-ci-"))
     d = subprocess.run(["gh", "run", "download", str(r["databaseId"]), "-n", ci["artifact"], "-D", str(tmp)],
                        cwd=str(proj), capture_output=True, text=True, encoding="utf-8", errors="replace")
-    rep = next(iter(tmp.rglob(Path(ci["report"]).name)), None) if d.returncode == 0 else None
+    if d.returncode != 0:
+        # A download that failed (network, proxy, a slow 30 MB artifact) says nothing about the run: never call it "broken"
+        # (that turns every gate red as "CI ran no tests"). It is "missing": the next ci-check downloads again.
+        return {**out, "state": "missing",
+                "why": f"could not download artifact '{ci['artifact']}' of CI run {r['databaseId']}: "
+                       f"{(d.stderr or d.stdout).strip()[-300:]}"}
+    rep = next(iter(tmp.rglob(Path(ci["report"]).name)), None)
     if rep is None:
         return {**out, "state": "broken",
                 "why": f"CI run {r['databaseId']} ended {r.get('conclusion')} with no '{ci['report']}' in "

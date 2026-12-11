@@ -33,6 +33,65 @@ make that decision." The owner board now shows each question as a card: the ques
   shows such items, and items without a `question` appear under "Waiting on you".
 - **Not affected:** answered escalations, `findings.py add`, the gates.
 
+---
+
+## 2026-12-07 — `impact.py ci-check`: a failed artifact download is no longer "CI ran no tests"
+
+When `gh run download` failed (network, a proxy, a slow 30 MB artifact), `gh_ci` reported the run as `broken`:
+"ended success with no 'playwright.json' in artifact 'reports' (a workflow that never ran its tests?)". That turns
+every gate red. Found in GymKhata on 2026-12-07: CI run 47713209183 had passed 249 tests and its artifact held the
+report.
+
+### What a running build sees
+
+A download failure now reads `missing`: "could not download artifact … of CI run …: <gh's error>". The gate treats
+it like a run that has not reported yet. Run `impact.py ci-check` again. An artifact that does download but has
+no report is still `broken`, as before.
+
+### What planning sees
+
+Nothing.
+
+### What to do now
+
+If a gate is red with "CI ran no tests" on a run you know ran its tests, run `impact.py ci-check` again.
+
+### Who is not affected
+
+Projects whose CI is not on GitHub (`ci.provider: command`).
+
+---
+
+## 2026-12-07 — Live estate: no project's work may affect what is already deployed (instructions changed)
+
+The workspace runs several live services on one server: a web server config, a database server, DNS zones and deploy pipelines, all shared between projects. A config change for one project once captured another project's hosts (Caddy, `knowledge/gotchas/caddy.md`). The owner's rule is now enforced: nothing an agent does may affect a live service.
+
+### What a running build sees
+
+- Hook rule 9, in every session:
+  - **Refused:** a shell command that would change something live, as defined in `playbooks/live_change.md`. That covers an ssh write or an interactive shell on a live host, an upload outside `/tmp`, a GitHub secret, variable, workflow run or merge on a live repository, a push to a deploy branch, stopping a protected process, and a named deploy command. Agent edits of the register are refused too.
+  - **Still allowed:** reads, and staging files under `/tmp` on the server.
+  - **To make a live change:** prepare it offline, run `live_guard.py snapshot`, then have the owner run it or open a window with `live_guard.py allow`. Afterwards, run `live_guard.py check`.
+- A workspace without `<workspace>/live-estate.json` sees no change: rule 9 does nothing there.
+
+### What planning sees
+
+- A new bootstrap step 6 in `CLAUDE.md`: run `live_guard.py status` at session start.
+- A new project picks its port, database and DNS names from what the register shows as free.
+
+### What to do now
+
+- Re-read `aeom/CLAUDE.md`.
+- Run `python aeom/scripts/live_guard.py status` once.
+- If your work touches the server, DNS or a deploy, follow `playbooks/live_change.md`.
+- The owner keeps the register at `<workspace>/live-estate.json` (private; template: `templates/live-estate.example.json`).
+
+### Self-test
+
+`python aeom/tests/test_live_guard.py` (added to the list of harness self-tests).
+
+---
+
 ## 2026-12-07 — Don't wait; judge in parallel; readiness flags an unbound e2e check (instructions changed)
 
 The owner, 2026-12-06: "I am still not satisfied with the implementation speed. Since we spend so much time on

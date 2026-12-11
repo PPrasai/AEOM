@@ -1,0 +1,89 @@
+{
+  "updated": "YYYY-MM-DD",
+  "about": "PRIVATE register of everything live. Copy to <workspace>/live-estate.json (outside every repo) and fill in. Read by scripts/live_guard.py and hook rule 9 (playbooks/live_change.md).",
+  "probe": {
+    "via": "ssh myserver"
+  },
+  "hosts": [
+    {
+      "id": "vps",
+      "note": "where the services run",
+      "ssh_aliases": [
+        "myserver"
+      ],
+      "ips": [
+        "203.0.113.10"
+      ],
+      "names": [
+        "example.com"
+      ]
+    }
+  ],
+  "services": [
+    {
+      "id": "site",
+      "host": "example.com",
+      "expect_status": 200,
+      "project": "static site"
+    },
+    {
+      "id": "app",
+      "host": "app.example.com",
+      "path": "/healthz",
+      "expect_status": 200,
+      "project": "app-one, port 8001"
+    }
+  ],
+  "shared": [
+    {
+      "id": "web-server",
+      "what": "the reverse proxy config: every site above",
+      "owners": [
+        "site",
+        "app-one"
+      ],
+      "restore": "copy the backup taken before the change back, then reload"
+    },
+    {
+      "id": "database",
+      "what": "one database server, one database per project",
+      "owners": [
+        "app-one"
+      ]
+    },
+    {
+      "id": "ports",
+      "what": "127.0.0.1:8001 app-one; the next project takes 8002",
+      "owners": [
+        "all"
+      ]
+    }
+  ],
+  "repos": [
+    {
+      "github": "owner/app-one",
+      "local_paths": [
+        "app-one"
+      ],
+      "deploy_branches": [
+        "main"
+      ],
+      "note": "push to main deploys"
+    }
+  ],
+  "deploy_commands": [
+    "deploy.ps1"
+  ],
+  "local_protected": [
+    {
+      "name": "a local model server",
+      "match": [
+        "ollama"
+      ],
+      "stop_commands": [
+        "ollama stop"
+      ],
+      "why": "the owner keeps it running"
+    }
+  ]
+}
