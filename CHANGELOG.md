@@ -17,6 +17,36 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-07 — Live estate: no project's work may affect what is already deployed (instructions changed)
+
+The workspace runs several live services on one server: a web server config, a database server, DNS zones and deploy pipelines, all shared between projects. A config change for one project once captured another project's hosts (Caddy, `knowledge/gotchas/caddy.md`). The owner's rule is now enforced: nothing an agent does may affect a live service.
+
+### What a running build sees
+
+- Hook rule 9, in every session:
+  - **Refused:** a shell command that would change something live, as defined in `playbooks/live_change.md`. That covers an ssh write or an interactive shell on a live host, an upload outside `/tmp`, a GitHub secret, variable, workflow run or merge on a live repository, a push to a deploy branch, stopping a protected process, and a named deploy command. Agent edits of the register are refused too.
+  - **Still allowed:** reads, and staging files under `/tmp` on the server.
+  - **To make a live change:** prepare it offline, run `live_guard.py snapshot`, then have the owner run it or open a window with `live_guard.py allow`. Afterwards, run `live_guard.py check`.
+- A workspace without `<workspace>/live-estate.json` sees no change: rule 9 does nothing there.
+
+### What planning sees
+
+- A new bootstrap step 6 in `CLAUDE.md`: run `live_guard.py status` at session start.
+- A new project picks its port, database and DNS names from what the register shows as free.
+
+### What to do now
+
+- Re-read `aeom/CLAUDE.md`.
+- Run `python aeom/scripts/live_guard.py status` once.
+- If your work touches the server, DNS or a deploy, follow `playbooks/live_change.md`.
+- The owner keeps the register at `<workspace>/live-estate.json` (private; template: `templates/live-estate.example.json`).
+
+### Self-test
+
+`python aeom/tests/test_live_guard.py` (added to the list of harness self-tests).
+
+---
+
 ## 2026-12-07 — Don't wait; judge in parallel; readiness flags an unbound e2e check (instructions changed)
 
 The owner, 2026-12-06: "I am still not satisfied with the implementation speed. Since we spend so much time on

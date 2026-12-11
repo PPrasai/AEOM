@@ -21,6 +21,10 @@ PreToolUse — DENY:
   7. Bash commands that visibly rewrite a ledger or an artifact's state (best-effort pattern match);
   8. (AIP-aeom-core-011) during an ACTIVE build session: `git commit --no-verify` / `-n` in the building project,
      so a pre-commit hook (lint of staged files) cannot be skipped.
+  9. (live estate, 2026-12-07) in EVERY session: a shell command that would change something live (scripts/live_guard.py
+     classify: a write over ssh to a live host, a GitHub secret/variable/workflow/merge on a live repository, a push to
+     a deploy branch, stopping a protected process, a deploy command), unless the owner opened a window with
+     `live_guard.py allow` from their own terminal; and any agent edit of the register or of the window file.
 
 PostToolUse — feedback (blocks with the failure so the agent fixes it now):
   * artifact .md edited  -> lint_frontmatter;
@@ -252,6 +256,53 @@ def run_script(args: list[str], timeout: int) -> tuple[int, str]:
 
 # --------------------------------------------------------------------------- PreToolUse
 
+def live_guard():
+    """scripts/live_guard.py (standard library only), or None when it cannot be loaded (fail open, logged)."""
+    try:
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import live_guard as lg   # noqa: PLC0415
+        return lg
+    except Exception:
+        log_error("live_guard import")
+        return None
+
+
+def live_change(event: dict, cmd: str) -> str | None:
+    """Rule 9: the reason to refuse a shell command that changes something live, or None."""
+    lg = live_guard()
+    if lg is None:
+        return None
+    reg = lg.load_register()
+    why = lg.classify(cmd, reg, event.get("cwd"))
+    if not why:
+        return None
+    if "owner opens" not in why and lg.window():
+        return None
+    return (f"this would change something LIVE: {why}. Live services belong to the owner (playbooks/live_change.md). "
+            f"Take `python aeom/scripts/live_guard.py snapshot` first, then ask the owner to open a window from their "
+            f"own terminal (`python aeom/scripts/live_guard.py allow --minutes 30 --reason \"...\"`) or to run the "
+            f"command themselves; after the change run `live_guard.py check`. If this is only a read, rephrase it.")
+
+
+def live_file(path: Path) -> str | None:
+    """Rule 9: the register and the window file are not edited by an agent outside an owner window."""
+    lg = live_guard()
+    if lg is None:
+        return None
+    try:
+        rp, wf = lg.register_path().resolve(), lg.allow_file().resolve()
+        p = path.resolve()
+    except OSError:
+        return None
+    if p == wf:
+        return "the live-change window is opened only by the owner (`live_guard.py allow` in their own terminal)"
+    if p == rp and not lg.window():
+        return ("the live-estate register is what keeps live services safe: an agent changes it only inside an owner "
+                "window. Propose the change to the owner instead.")
+    return None
+
+
 def pre(event: dict) -> None:
     tool = event.get("tool_name")
     if tool in SHELL_TOOLS:
@@ -261,6 +312,9 @@ def pre(event: dict) -> None:
     path = target_path(event)
     if path is None:
         return
+    why = live_file(path)
+    if why:
+        return deny(why)
     name = path.name
     parts = [x.lower() for x in path.parts]
 
@@ -439,6 +493,9 @@ def commit_skips_hooks(cmd: str) -> bool:
 def pre_bash(event: dict) -> None:
     cmd = (event.get("tool_input") or {}).get("command", "")
     if cmd:
+        live = live_change(event, cmd)
+        if live:
+            return deny(live)
         bind_owner(event, cmd)
     if cmd and "commit" in cmd and commit_skips_hooks(cmd):
         cwd = Path(event.get("cwd") or ".")
