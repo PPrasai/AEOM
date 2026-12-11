@@ -17,6 +17,24 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-08 — Every owner question carries its context (`--why`)
+
+The owner, 2026-12-08: "I could not understand most questions because none of them have contexts as to why we need to
+make that decision." The owner board now shows each question as a card: the question, **Why this needs you**, and
+**If you do not answer**, one tab per project.
+
+- **A running build sees:** `findings.py escalate` refuses a question without `--why` (two or three plain sentences: what
+  the thing is, what the plan says or misses, what each answer changes; at least 40 characters). New command
+  `findings.py context --id ESC-… --why "…" --actor …` adds or replaces the context of an open question.
+  `board.py snapshot` now sends `why` and `decision_type` with each waiting question.
+- **Planning sees:** the same rule for any escalation raised while planning.
+- **What to do now:** for every open escalation without context, run `findings.py context` once, then publish the board.
+  A project that writes its own `waiting` items (e.g. `{what, who}` to-dos) should add a `why` to each question; the board
+  shows such items, and items without a `question` appear under "Waiting on you".
+- **Not affected:** answered escalations, `findings.py add`, the gates.
+
+---
+
 ## 2026-12-07 — `impact.py ci-check`: a failed artifact download is no longer "CI ran no tests"
 
 When `gh run download` failed (network, a proxy, a slow 30 MB artifact), `gh_ci` reported the run as `broken`:

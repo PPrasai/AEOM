@@ -276,7 +276,8 @@ def gate_runner(ws: Path) -> None:
     check("findings continue a legacy log's numbering, refuse irreversible decisions and list classes to apply forward",
           "IF-003" in r.stdout and r_irr.returncode != 0 and "plan_ambiguity (1)" in fwd.stdout, r.stdout + fwd.stdout)
     e1 = run(str(S / "findings.py"), "escalate", *F, "--decision-type", "user_facing_scope", "--question",
-             "cut export?", "--actor", "impl")
+             "cut export?", "--why", "The plan lists an export but no format; cutting it changes what users get.",
+             "--actor", "impl")
     e2 = run(str(S / "findings.py"), "answer", *F, "--id", "ESC-001", "--outcome", "approved_unchanged",
              "--owner", "tester", "--said", "yes cut it")
     m = json.loads(run(str(S / "report_metrics.py"), "--workspace", str(ws), "--json").stdout)[0]

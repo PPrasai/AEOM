@@ -48,7 +48,7 @@ Spec-building and implementation are **separate phases with a mandatory stop bet
 
 - **Knowledge Manager duties** (AIP-aeom-core-011, `playbooks/knowledge.md`): curate open proposals at the end of each phase (`knowledge.py proposals`, `curate`); monthly and at project close run `knowledge.py expire-check` and `knowledge.py report` for the owner.
 - **At each slice close:** `findings.py forward --slice <n>` and fix the same error classes in the slices not built yet.
-- **The owner board** (`playbooks/owner_board.md`, `board.py where`): at every step boundary, read its inbox of the owner's instructions (`db_query interventions`), act on each and answer it on the page (`board.py ack`), then publish the project's status (`board.py snapshot`). An instruction there is the owner's own message, within the same hard rules. Raise questions with `findings.py escalate … --default "<what you do meanwhile>"`.
+- **The owner board** (`playbooks/owner_board.md`, `board.py where`): at every step boundary, read its inbox of the owner's instructions (`db_query interventions`), act on each and answer it on the page (`board.py ack`), then publish the project's status (`board.py snapshot`). An instruction there is the owner's own message, within the same hard rules. Raise questions with `findings.py escalate … --why "<why the owner must decide this, in plain words>" --default "<what you do meanwhile>"`.
 
 ## Planning gates, roles and change intake (AIP-aeom-core-011)
 
