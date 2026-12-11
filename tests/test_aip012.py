@@ -552,6 +552,36 @@ def first_ci_run(ws: Path) -> None:
           len(opened) == 1 and opened[0]["sha"] == s2 and st.get("last_checked") == s2, json.dumps(opened))
 
 
+def gh_download_failure(ws: Path) -> None:
+    """gh_ci: a completed run whose artifact cannot be downloaded is 'missing' (try again), never 'broken' ("ran no tests");
+    a downloaded artifact without the report is still 'broken'. GymKhata 2026-12-07: a 30 MB download failed and every
+    gate went red as "CI ran no tests" on a run that had passed 249 tests."""
+    import importlib
+    sys.path.insert(0, str(S))
+    impact = importlib.import_module("impact")
+    real = impact.subprocess.run
+    ci = {"artifact": "reports", "report": "playwright.json"}
+
+    def fake(download_ok: bool):
+        def run(args, *a, **k):
+            if args[:3] == ["gh", "run", "list"]:
+                return subprocess.CompletedProcess(args, 0, json.dumps(
+                    [{"databaseId": 7, "status": "completed", "conclusion": "success", "url": "u", "event": "push"}]), "")
+            if args[:3] == ["gh", "run", "download"]:
+                return subprocess.CompletedProcess(args, 0 if download_ok else 1, "", "" if download_ok else "error connecting")
+            return real(args, *a, **k)
+        return run
+    try:
+        impact.subprocess.run = fake(False)
+        r = impact.gh_ci(ws, ci, "abc")
+        check("gh_ci: a failed artifact download is missing, not broken", r["state"] == "missing" and "download" in r["why"], str(r))
+        impact.subprocess.run = fake(True)
+        r = impact.gh_ci(ws, ci, "abc")
+        check("gh_ci: a downloaded artifact with no report is still broken", r["state"] == "broken", str(r))
+    finally:
+        impact.subprocess.run = real
+
+
 def readiness_binding(ws: Path) -> None:
     """2026-12-07: readiness warns about an e2e check that runs the whole suite locally although CI runs it."""
     proj, _ = setup(ws)
@@ -660,7 +690,8 @@ def main() -> int:
     if not GIT:
         print("git is required")
         return 1
-    for fn in (selection, ci_loop, commit_guard, first_ci_run, local_base, readiness_binding, parallel_judging):
+    for fn in (selection, ci_loop, commit_guard, first_ci_run, local_base, gh_download_failure, readiness_binding,
+               parallel_judging):
         ws = Path(tempfile.mkdtemp(prefix="aeom-012-"))
         try:
             fn(ws)

@@ -17,6 +17,33 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-07 — `impact.py ci-check`: a failed artifact download is no longer "CI ran no tests"
+
+When `gh run download` failed (network, a proxy, a slow 30 MB artifact), `gh_ci` reported the run as `broken`:
+"ended success with no 'playwright.json' in artifact 'reports' (a workflow that never ran its tests?)". That turns
+every gate red. Found in GymKhata on 2026-12-07: CI run 47713209183 had passed 249 tests and its artifact held the
+report.
+
+### What a running build sees
+
+A download failure now reads `missing`: "could not download artifact … of CI run …: <gh's error>". The gate treats
+it like a run that has not reported yet. Run `impact.py ci-check` again. An artifact that does download but has
+no report is still `broken`, as before.
+
+### What planning sees
+
+Nothing.
+
+### What to do now
+
+If a gate is red with "CI ran no tests" on a run you know ran its tests, run `impact.py ci-check` again.
+
+### Who is not affected
+
+Projects whose CI is not on GitHub (`ci.provider: command`).
+
+---
+
 ## 2026-12-07 — Live estate: no project's work may affect what is already deployed (instructions changed)
 
 The workspace runs several live services on one server: a web server config, a database server, DNS zones and deploy pipelines, all shared between projects. A config change for one project once captured another project's hosts (Caddy, `knowledge/gotchas/caddy.md`). The owner's rule is now enforced: nothing an agent does may affect a live service.
