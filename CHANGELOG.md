@@ -17,6 +17,14 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-13 — ci-check says why it closed a bare-name miss
+
+- **A running build sees:** when `impact.py ci-check` closes a miss recorded under a bare file name, its line now reads
+  "closed as not_a_miss (recorded under the unresolved name …)". It used to say "recorded over an empty range", which is
+  the reason for a different kind of re-check. What is closed, and the evidence written, are unchanged.
+- **Planning sees:** nothing.
+- **What to do now:** nothing.
+
 ## 2026-12-12 — A CI failure named by its file name alone is no longer a false miss
 
 CI's Playwright report names a test by its file name only (`settings.spec.ts`). `impact.py` turned that into a test

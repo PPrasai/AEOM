@@ -594,6 +594,9 @@ def suffix_names(ws: Path) -> None:
           "M-021" in [x["id"] for x in out.get("rechecked", [])]
           and closed.get("M-021", {}).get("cause") == "not_a_miss"
           and "tests/e2e/settings.spec.ts" in closed.get("M-021", {}).get("evidence", ""), r.stdout + r.stderr)
+    check("the re-check says why it closed: the unresolved name, not an empty range",
+          any("unresolved name" in x.get("why", "") for x in out.get("rechecked", []) if x["id"] == "M-021"),
+          json.dumps(out.get("rechecked")))
     rep = gate(proj, "fast")
     check("a bare-name miss the selection did not pick stays open (a real miss)", "M-022" not in closed
           and rep["result"] == "red" and any("M-022" in p for p in rep["problems"])
