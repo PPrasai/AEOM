@@ -575,6 +575,7 @@
       "new_wish": "outside the frozen scope"
     },
     "rule": "Every change that arrives after release is classified first (front-matter change_class on the Discovery or Increment). Defects and gaps count against the method; new wishes are a product signal and are counted apart.",
+    "lesson": "A defect found by the owner or in production, and a change classified as a gap or a new wish, names its lesson or a reason: --lesson KP-NNNN (a knowledge proposal made with knowledge.py propose --from <id>) or --no-lesson with at least 20 characters on why planning could not have foreseen it. defects.py add and findings.py intake refuse it otherwise; knowledge.py lessons-due lists older records without one (a report, never a gate). How to write the lesson: playbooks/knowledge.md. Owner, 2026-12-12: each defect and each feature creep is a learning opportunity the planner should have thought about.",
     "increment": "A new wish, or a small gap, is planned as an Increment (templates/INCREMENT.md, playbooks/increment.md): the problem, the new acceptance items, the contract changes. It freezes like any artifact (medium tier unless a high-tier criterion applies), its items are folded into the suite through one change request (acceptance.py add-items), and the large artifacts are updated at the next milestone, not for every wish."
   },
   "switches": {
