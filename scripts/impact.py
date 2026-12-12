@@ -506,7 +506,8 @@ def spec_path(proj: Path, cfg: dict, f: str) -> str:
     specs = all_specs(proj, cfg)
     if f in specs:
         return f
-    ends = [s for s in specs if s.endswith("/" + f) or s.endswith(f)]
+    # only at a folder boundary: a bare "settings.spec.ts" must not also match "catalog-hours-settings.spec.ts"
+    ends = [s for s in specs if s.endswith("/" + f.lstrip("/"))]
     return ends[0] if len(ends) == 1 else f
 
 
@@ -585,6 +586,37 @@ def misses(proj: Path) -> dict[str, dict]:
     return out
 
 
+def recheck_unresolved_spec_misses(proj: Path, cfg: dict) -> list[dict]:
+    """Misses recorded under a report name that did not resolve to one test path (before spec_path matched only at a
+    folder boundary, "settings.spec.ts" also matched "catalog-hours-settings.spec.ts" and stayed bare, so it was never
+    in the selection). Each one not closed yet is resolved again and selected again over its own base with the adapter
+    snapshot it was recorded with; when that picks the resolved test it closes as not_a_miss, with the reasons as
+    evidence. One that is still not picked stays as it was: it is a real miss."""
+    out = []
+    specs = set(all_specs(proj, cfg))
+    for m in misses(proj).values():
+        if m.get("status") == "closed" or m.get("spec") in specs:
+            continue
+        spec = spec_path(proj, cfg, str(m.get("spec", "")))
+        snap = idir(proj) / "adapters" / str(m.get("adapter", ""))
+        base = _rev(proj, str(m.get("base", "")))
+        if spec not in specs or not snap.is_file() or not base or not _rev(proj, m["sha"]):
+            continue
+        snap_cfg = lib.load_json(snap)
+        if lib.canonical_hash(snap_cfg)[:16] != snap.stem:
+            continue                                     # an edited snapshot proves nothing
+        sel = select(proj, snap_cfg, base, m["sha"])
+        if spec not in sel["selected"]:
+            continue
+        reasons = "; ".join(f"{r['rule']}: {r['trigger']}" for r in sel["selected"][spec][:3])
+        lib.append_jsonl(idir(proj) / "misses.jsonl", {
+            "id": m["id"], "event": "closed", "at": lib.utc_now(), "cause": "not_a_miss", "actor": "impact.py",
+            "spec": spec, "evidence": f"recorded under the unresolved name {m.get('spec')}; it is {spec}, and over "
+                                      f"{base[:12]}..{m['sha'][:12]} the adapter {snap.name} picks it: {reasons}"})
+        out.append({"id": m["id"], "spec": spec, "closed": "not_a_miss", "base": base})
+    return out
+
+
 def recheck_empty_range_misses(proj: Path, st: dict) -> list[dict]:
     """Misses recorded over an empty range (changed == [], before ci_base existed the base could be the CI commit
     itself) were never selection misses. Each untriaged one is selected again over ci_base with the adapter
@@ -646,7 +678,7 @@ def ci_check(proj: Path, cfg: dict, sha: str | None, report_file: str | None, co
     sha = full
     ci = cfg.get("ci") or {}
     st = ci_state(proj)
-    rechecked = recheck_empty_range_misses(proj, st)
+    rechecked = recheck_empty_range_misses(proj, st) + recheck_unresolved_spec_misses(proj, cfg)
     if report_file:
         res = {"state": "done", "conclusion": conclusion or "failure", "run_id": "file", "url": report_file,
                "report": lib.load_json(Path(report_file))}
