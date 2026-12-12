@@ -7,6 +7,9 @@
     python findings.py list     --project <dir> [--slice <n>] [--json]
     python findings.py stats    --project <dir> [--json]
     python findings.py forward  --project <dir> --slice <n>        # what to fix in the slices not built yet
+    python findings.py intake   --project <dir> --kind gap|new_wish --what "<the owner's change request>"
+                                (--lesson KP-0001 | --no-lesson "<why planning could not have foreseen it>")
+                                --actor <who> [--knowledge-dir <dir>]
     python findings.py escalate --project <dir> --decision-type <row> --question "<what is asked>" --actor <who>
                                 [--default "<what you do if nobody answers>"]
     python findings.py answer   --project <dir> --id ESC-001 --outcome approved_unchanged|changed|rejected
@@ -28,6 +31,9 @@ the agents.
 owner never used. `correct` fixes the owner name of an answer already recorded. It appends a correction event and
 never rewrites the answer; the owner's words and the outcome are never corrected (a changed decision is a new
 escalation).
+`intake` records a change classified after release as a gap or a new wish (playbooks/increment.md), with the same
+lesson rule as an owner defect (defects.py): a lesson KP-NNNN or a reason. It appends an `intake` event (IN-001) to
+.aeom/findings.jsonl; `findings.py list` and `stats` count only `add` events.
 Logs: .aeom/findings.jsonl and .aeom/escalations.jsonl, append-only, written only by this script.
 """
 from __future__ import annotations
@@ -40,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aeom_lib as lib
+import knowledge
 
 ROOT_CAUSES = ["plan_ambiguity", "plan_contradiction", "spec_error", "scope_gap", "design_gap", "toolchain",
                "external_api_reality", "environment", "other"]
@@ -96,7 +103,7 @@ def decision_types() -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["add", "list", "stats", "forward", "escalate", "answer", "correct", "context"])
+    ap.add_argument("command", choices=["add", "intake", "list", "stats", "forward", "escalate", "answer", "correct", "context"])
     ap.add_argument("--project", required=True)
     ap.add_argument("--slice", dest="slice_name")
     ap.add_argument("--sprint")
@@ -113,6 +120,11 @@ def main() -> int:
     ap.add_argument("--why", help="escalate (required), context: why the owner must decide this, in plain words a "
                     "person new to the build understands: what the thing is, what the plan says or misses, what each "
                     "answer changes (the owner board shows it)")
+    ap.add_argument("--kind", choices=["gap", "new_wish"], help="intake: REQUIRED")
+    ap.add_argument("--what", help="intake: REQUIRED. The owner's change request, in one or two sentences")
+    ap.add_argument("--lesson", help="intake: the knowledge proposal or entry (KP-0001) holding the lesson")
+    ap.add_argument("--no-lesson", help="intake: why planning could not have foreseen it (20+ characters)")
+    ap.add_argument("--knowledge-dir", default=None)
     ap.add_argument("--id")
     ap.add_argument("--outcome", choices=OUTCOMES)
     ap.add_argument("--owner")
@@ -142,6 +154,21 @@ def main() -> int:
         print(f"OK: {rec['id']} logged ({a.root_cause})")
         if a.matches_entry:
             print(f"REPEAT: {a.matches_entry} already described this. Tell the Knowledge Manager the pack missed it.")
+        return 0
+
+    if c == "intake":
+        if not (a.kind and a.what and a.actor):
+            lib.die("intake needs --kind gap|new_wish, --what and --actor")
+        with lib.file_lock(proj / ".aeom" / "findings.jsonl"):
+            n = max([int(e["id"].split("-")[1]) for e in lib.read_jsonl(proj / ".aeom" / "findings.jsonl")
+                     if e.get("event") == "intake"] + [0]) + 1
+            iid = f"IN-{n:03d}"
+            lesson = knowledge.lesson_fields(Path(a.knowledge_dir) if a.knowledge_dir else None, a.lesson,
+                                             a.no_lesson, iid, proj.name, f"A {a.kind.replace('_', ' ')} after release")
+            lib.append_jsonl(proj / ".aeom" / "findings.jsonl", {
+                "event": "intake", "id": iid, "ts": lib.utc_now(), "kind": a.kind, "what": a.what.strip(),
+                "actor": a.actor, **lesson})
+        print(f"OK: {iid} recorded ({a.kind}). Next: plan it as an Increment (playbooks/increment.md).")
         return 0
 
     if c == "list":
