@@ -658,6 +658,37 @@ def main() -> int:
               u1 == {"baseline": base["version"], "traits": ["offline", "pwa"]} and u2 is False,
               f"{u1} {u2} {r1.stdout}{r1.stderr}{r2.stderr}")
 
+        # ---------------- a timed-out check stops its whole process tree (IF-086)
+        sys.path.insert(0, str(S))
+        import build_gate as _bg
+        import time
+        pidf = ws / "child.pid"
+        child_py, parent_py = ws / "child.py", ws / "parent.py"
+        # The child lets go of the output pipe and outlives its parent, like a test server a runner leaves behind.
+        child_py.write_text(f"import os, time\nopen(r'{pidf}', 'w').write(str(os.getpid()))\ntime.sleep(300)\n")
+        parent_py.write_text(f"import subprocess, sys, time\nD = subprocess.DEVNULL\n"
+                             f"subprocess.Popen([sys.executable, r'{child_py}'], stdin=D, stdout=D, stderr=D)\n"
+                             "time.sleep(15)\n")
+        code, out, _ = _bg._once(f'"{sys.executable}" "{parent_py}"', ws, 4, None)
+        cpid = int(pidf.read_text()) if pidf.exists() else -1
+        time.sleep(1)
+        if os.name == "nt":
+            alive = str(cpid) in subprocess.run(["tasklist", "/FI", f"PID eq {cpid}"], capture_output=True,
+                                                text=True).stdout
+        else:
+            try:
+                os.kill(cpid, 0)
+                alive = True
+            except OSError:
+                alive = False
+        check("a timed-out check stops the processes it started, not only its shell (IF-086)",
+              code == 124 and cpid > 0 and not alive, f"code={code} child={cpid} alive={alive} {out[-200:]}")
+        if alive:   # a red run must not leave the test's own child behind
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/PID", str(cpid)], capture_output=True)
+            else:
+                os.kill(cpid, 9)
+
         # ---------------- optional real capture
         if os.environ.get("AEOM_TEST_NETWORK") == "1":
             (a / "external_deps.json").write_text(json.dumps({"services": [{

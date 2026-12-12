@@ -150,16 +150,47 @@ class Run:
 
 # --------------------------------------------------------------------------- running checks
 
+def _kill_tree(p: subprocess.Popen) -> None:
+    """Stop a check and every process it started. Killing only the shell leaves its children running: a
+    Playwright webServer (app + API + test containers) outlived a timed-out e2e check and held the machine's
+    memory for hours (IF-086 in petcare)."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, timeout=60)
+        else:
+            import signal
+            os.killpg(p.pid, signal.SIGKILL)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        p.kill()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _once(cmd: str, cwd: Path, timeout: int, env: dict | None) -> tuple[int, str, float]:
     t0 = time.time()
+    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+             else {"start_new_session": True})
     try:
-        p = subprocess.run(lib.shell_cmd(cmd), shell=True, cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
-                           encoding="utf-8", errors="replace", env={**os.environ, **env} if env else None)
-        code, out = p.returncode, (p.stdout or "") + (p.stderr or "")
-    except subprocess.TimeoutExpired as e:
-        code = 124
-        out = ((e.stdout or "") if isinstance(e.stdout, str) else "") + f"\nTIMEOUT after {timeout}s"
+        p = subprocess.Popen(lib.shell_cmd(cmd), shell=True, cwd=str(cwd), stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                             env={**os.environ, **env} if env else None, **group)
     except Exception as e:  # noqa: BLE001
+        return 127, f"could not run: {e}", round(time.time() - t0, 1)
+    try:
+        stdout, stderr = p.communicate(timeout=timeout)
+        code, out = p.returncode, (stdout or "") + (stderr or "")
+    except subprocess.TimeoutExpired:
+        _kill_tree(p)
+        try:
+            stdout, stderr = p.communicate(timeout=30)
+        except Exception:  # noqa: BLE001
+            stdout, stderr = "", ""
+        code = 124
+        out = (stdout or "") + (stderr or "") + f"\nTIMEOUT after {timeout}s (the check's whole process tree was stopped)"
+    except Exception as e:  # noqa: BLE001
+        _kill_tree(p)
         code, out = 127, f"could not run: {e}"
     return code, out, round(time.time() - t0, 1)
 
