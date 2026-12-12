@@ -17,6 +17,22 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-12 — A timed-out gate check stops everything it started
+
+In petcare (IF-086) the full gate's e2e check hit its 3600 s limit. The gate killed the check's shell, but Playwright's
+web server (the app, the API and 19 test containers) kept running with no parent. It held about 8 GB until it was found
+hours later, and every heavy run in the meantime waited for memory.
+
+- **A running build sees:** `build_gate.py` starts each check in its own process group. On a timeout it stops the whole
+  tree (`taskkill /F /T` on Windows, the process group elsewhere), then reports `TIMEOUT after Ns (the check's whole
+  process tree was stopped)`. Exit code 124 as before; nothing else about a check changes.
+- **Planning sees:** nothing.
+- **What to do now:** nothing. If a session that started before this change sees a timed-out check, look for orphaned
+  test servers (their parent process gone, `heavy.py status` free) and stop them before the next heavy run.
+- **Not affected:** `heavy.py`, which sets no timeout.
+- Self-test: `test_build_loop.py` "a timed-out check stops the processes it started, not only its shell (IF-086)",
+  red on the old gate (the child survived), green now.
+
 ## 2026-12-08 — Every owner question carries its context (`--why`)
 
 The owner, 2026-12-08: "I could not understand most questions because none of them have contexts as to why we need to
