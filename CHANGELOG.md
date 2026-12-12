@@ -40,6 +40,24 @@ remembering `knowledge.py propose`. The tools now ask for it. **Instructions cha
   `stats` (intakes are not counted as findings).
 - Self-test: `test_aip011.py` "owner_lessons" (seven checks), red on the old scripts, green now.
 
+## 2026-12-12 — A CI failure named by its file name alone is no longer a false miss
+
+CI's Playwright report names a test by its file name only (`settings.spec.ts`). `impact.py` turned that into a test
+path by suffix, and the suffix also matched `hours-settings.spec.ts`. With two matches the name stayed bare, was
+never in the selection, and every CI failure of that test was recorded as a miss, although the selection had picked
+`tests/e2e/settings.spec.ts` (GymKhata M-003, M-004). The miss turned every gate red, and the only way out was a
+"missing link" rule that widened the selection for nothing.
+
+**What a running build sees:** a report name now matches only at a folder boundary. `impact.py ci-check` also
+re-checks each miss not yet closed whose name is not a test path: it resolves the name again and selects again over
+the miss's own base with the adapter snapshot it was recorded with. When that picks the test, the miss closes as
+`not_a_miss`, with the reasons as evidence. A miss the selection still does not pick stays as it was.
+
+**What planning sees:** nothing.
+
+**What to do now:** if a gate shows a miss under a bare file name, run `impact.py ci-check` once: it closes the
+false ones. Do not add a rule for them. A miss you triaged as `missing_link` for this reason closes the same way.
+
 ## 2026-12-12 — A timed-out gate check stops everything it started
 
 In petcare (IF-086) the full gate's e2e check hit its 3600 s limit. The gate killed the check's shell, but Playwright's
