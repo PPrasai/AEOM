@@ -552,6 +552,54 @@ def first_ci_run(ws: Path) -> None:
           len(opened) == 1 and opened[0]["sha"] == s2 and st.get("last_checked") == s2, json.dumps(opened))
 
 
+def suffix_names(ws: Path) -> None:
+    """GymKhata 2026-12-12: CI's report names a test by its file name only ("settings.spec.ts"). That name also ended
+    "hours-settings.spec.ts", so it never resolved to a test path, was never in the selection, and every failure of it
+    was recorded as a miss although the selection had picked tests/e2e/settings.spec.ts."""
+    proj, _ = setup(ws)
+    a = proj / ".aeom"
+    write(proj, "tests/e2e/hours-settings.spec.ts", "test('hours', async ({ page }) => { await page.goto('/hours'); });\n")
+    commit(proj, "a second test whose name ends in settings.spec.ts")
+    git(proj, "push", "-q", "origin", "main")
+    main_sha = git(proj, "rev-parse", "HEAD")
+    git(proj, "checkout", "-q", "-b", "feature")
+    write(proj, "src/app/settings/page.tsx", "export default 9;\n")
+    sha = commit(proj, "settings change")
+    git(proj, "push", "-q", "-u", "origin", "feature")
+    ci_result(proj, sha, "failure", ["tests/e2e/settings.spec.ts"])
+    r = impact(proj, "ci-check", "--sha", sha, "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    check("a report name is matched at a folder boundary: settings.spec.ts is tests/e2e/settings.spec.ts, not also "
+          "hours-settings.spec.ts, so the failure the selection picked is caught, not a miss",
+          out.get("caught") == ["tests/e2e/settings.spec.ts"] and not out.get("misses"), r.stdout + r.stderr)
+
+    # misses an older harness recorded under the bare name are re-checked and closed as not_a_miss
+    sys.path.insert(0, str(S))
+    import aeom_lib  # noqa: E402
+    snap_cfg = json.loads((a / "impact.json").read_text())
+    snap_name = aeom_lib.canonical_hash(snap_cfg)[:16] + ".json"
+    (a / "impact" / "adapters").mkdir(parents=True, exist_ok=True)
+    (a / "impact" / "adapters" / snap_name).write_text(json.dumps(snap_cfg))
+    with (a / "impact" / "misses.jsonl").open("a") as f:
+        for mid, spec in (("M-021", "settings.spec.ts"), ("M-022", "help.spec.ts")):
+            f.write(json.dumps({"id": mid, "event": "open", "at": "2026-12-12T00:00:00+00:00", "sha": sha,
+                                "base": main_sha, "base_why": "left origin/main", "spec": spec, "run": "ci://x",
+                                "changed": ["src/app/settings/page.tsx"], "adapter": snap_name}) + "\n")
+    rep = gate(proj, "fast")
+    check("before the re-check the bare-name misses turn the gate red", rep["result"] == "red", json.dumps(rep))
+    r = impact(proj, "ci-check", "--sha", sha, "--json")
+    out = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {}
+    closed = {e["id"]: e for e in t_jsonl(a / "impact" / "misses.jsonl") if e.get("event") == "closed"}
+    check("ci-check closes a bare-name miss whose resolved test the selection picked, as not_a_miss with evidence",
+          "M-021" in [x["id"] for x in out.get("rechecked", [])]
+          and closed.get("M-021", {}).get("cause") == "not_a_miss"
+          and "tests/e2e/settings.spec.ts" in closed.get("M-021", {}).get("evidence", ""), r.stdout + r.stderr)
+    rep = gate(proj, "fast")
+    check("a bare-name miss the selection did not pick stays open (a real miss)", "M-022" not in closed
+          and rep["result"] == "red" and any("M-022" in p for p in rep["problems"])
+          and not any("M-021" in p for p in rep["problems"]), json.dumps(rep["problems"]))
+
+
 def gh_download_failure(ws: Path) -> None:
     """gh_ci: a completed run whose artifact cannot be downloaded is 'missing' (try again), never 'broken' ("ran no tests");
     a downloaded artifact without the report is still 'broken'. GymKhata 2026-12-07: a 30 MB download failed and every
@@ -690,8 +738,8 @@ def main() -> int:
     if not GIT:
         print("git is required")
         return 1
-    for fn in (selection, ci_loop, commit_guard, first_ci_run, local_base, gh_download_failure, readiness_binding,
-               parallel_judging):
+    for fn in (selection, ci_loop, commit_guard, first_ci_run, suffix_names, local_base, gh_download_failure,
+               readiness_binding, parallel_judging):
         ws = Path(tempfile.mkdtemp(prefix="aeom-012-"))
         try:
             fn(ws)
