@@ -221,7 +221,7 @@ def gate_runner(ws: Path) -> None:
           json.dumps(g_cap2["problems"]))
     run(str(S / "defects.py"), "add", *D, "--severity", "blocker", "--title", "Tenant A sees tenant B",
         "--clause", "CON-demo-001#I-01", "--repro", "sign in as B", "--evidence", str(ev), "--actor", "qa",
-        "--found-by", "owner")
+        "--found-by", "owner", "--no-lesson", "the leak needs a tenant-switch the plan never described")
     g = gate(proj, "fast")
     check("an open blocker makes every stage red", g["result"] == "red" and any("BLOCKER" in p for p in g["problems"]))
     r = run(str(S / "defects.py"), "resolve", *D, "--id", "DEF-002", "--evidence", str(ev), "--actor", "impl")
@@ -729,8 +729,66 @@ def parallel(ws: Path) -> None:
           c3.stdout + c3.stderr + c4.stdout + c4.stderr + git(proj, "branch"))
 
 
+def owner_lessons(ws: Path) -> None:
+    """The owner's goal 2026-12-12: each owner or production defect and each gap or new wish is a lesson for the planner."""
+    proj = t.make_project(ws)
+    a = proj / ".aeom"
+    P = ["--project", str(proj)]
+    kd = ws / "knowledge"
+    kd.mkdir()
+    K = ["--knowledge-dir", str(kd)]
+    ev = a / "evidence" / "repro.md"
+    ev.parent.mkdir(exist_ok=True)
+    ev.write_text("steps")
+    dadd = lambda *x: run(str(S / "defects.py"), "add", *P, "--severity", "minor", "--title", "t", "--clause", "AC-001",  # noqa: E731
+                          "--repro", "r", "--evidence", str(ev), "--actor", "owner-test", *x, *K)
+    kn = lambda *x: run(str(S / "knowledge.py"), *x, *K)  # noqa: E731
+    defs = lambda: [json.loads(x) for x in (a / "defects.jsonl").read_text().splitlines()] if (a / "defects.jsonl").exists() else []  # noqa: E731
+
+    r0 = dadd("--found-by", "owner")
+    check("an owner defect with neither --lesson nor --no-lesson is refused, and the message shows the command",
+          r0.returncode != 0 and "knowledge.py propose" in r0.stderr and "--from DEF-001" in r0.stderr and not defs(), r0.stderr)
+    r1 = dadd("--found-by", "production", "--lesson", "KP-0042")
+    check("a --lesson that names no existing proposal or entry is refused", r1.returncode != 0 and "KP-0042" in r1.stderr and not defs(), r1.stderr)
+    r2 = dadd("--found-by", "owner", "--no-lesson", "too short")
+    check("--no-lesson needs at least 20 characters", r2.returncode != 0 and not defs(), r2.stderr)
+    pr = kn("propose", "--claim", "Ask what happens when a list is empty", "--type", "product", "--by", "planner",
+            "--from", "DEF-001", "--phase", "plan", "--project", "demo")
+    props = json.loads(kn("proposals", "--json").stdout)
+    check("propose --from stores the finding the lesson came from", pr.returncode == 0 and props[0].get("from") == "DEF-001", pr.stdout + pr.stderr)
+    r3 = dadd("--found-by", "owner", "--lesson", "KP-0001")
+    r4 = dadd("--found-by", "production", "--no-lesson", "the provider changed its API after release; no plan could know")
+    r5 = dadd("--found-by", "qa")
+    d = defs()
+    check("a valid --lesson or --no-lesson is accepted and stored on the defect; a qa defect is unchanged",
+          r3.returncode == 0 and r4.returncode == 0 and r5.returncode == 0 and len(d) == 3
+          and d[0]["lesson"] == "KP-0001" and d[1]["no_lesson"].startswith("the provider") and "lesson" not in d[2], r3.stderr + r4.stderr + r5.stderr)
+
+    # intake: a gap or new wish is classified first, with the same lesson rule
+    fi = lambda *x: run(str(S / "findings.py"), "intake", *P, *x, *K)  # noqa: E731
+    i0 = fi("--kind", "gap", "--what", "export has no date filter", "--actor", "orch")
+    i1 = fi("--kind", "new_wish", "--what", "dark mode", "--no-lesson", "a new wish no plan could have foreseen", "--actor", "orch")
+    i2 = fi("--kind", "defect", "--what", "x", "--no-lesson", "a new wish no plan could have foreseen", "--actor", "orch")
+    check("an intake of a gap needs a lesson or a reason; a new wish with a reason is logged as IN-001; the kind is gap or new_wish",
+          i0.returncode != 0 and "--from IN-001" in i0.stderr and i1.returncode == 0 and "IN-001" in i1.stdout
+          and i2.returncode != 0, i0.stderr + i1.stdout + i2.stderr)
+
+    # lessons-due: records made before this rule
+    with (a / "defects.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"event": "open", "id": "DEF-009", "found_by": "owner", "severity": "major", "title": "old owner defect"}) + "\n")
+    with (a / "findings.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"event": "intake", "id": "IN-007", "kind": "gap", "what": "old gap"}) + "\n")
+    ld = kn("lessons-due", "--project", str(proj))
+    check("lessons-due lists an old owner defect and an old intake, not the ones with a lesson, and never fails",
+          ld.returncode == 0 and "DEF-009" in ld.stdout and "IN-007" in ld.stdout and "DEF-002" not in ld.stdout
+          and "IN-001" not in ld.stdout, ld.stdout + ld.stderr)
+    kn("propose", "--claim", "Ask about old defects", "--type", "product", "--by", "planner", "--from", "DEF-009", "--project", "demo")
+    ld2 = kn("lessons-due", "--project", str(proj))
+    check("a proposal made with --from the defect covers it", "DEF-009" not in ld2.stdout and "IN-007" in ld2.stdout, ld2.stdout)
+
+
 def main() -> int:
-    for fn in (gate_runner, planning, increment_freeze, knowledge_and_tools, parallel):
+    for fn in (gate_runner, planning, increment_freeze, knowledge_and_tools, parallel, owner_lessons):
         ws = Path(tempfile.mkdtemp(prefix="aeom-011-"))
         try:
             fn(ws)
