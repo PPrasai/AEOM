@@ -613,7 +613,8 @@ def recheck_unresolved_spec_misses(proj: Path, cfg: dict) -> list[dict]:
             "id": m["id"], "event": "closed", "at": lib.utc_now(), "cause": "not_a_miss", "actor": "impact.py",
             "spec": spec, "evidence": f"recorded under the unresolved name {m.get('spec')}; it is {spec}, and over "
                                       f"{base[:12]}..{m['sha'][:12]} the adapter {snap.name} picks it: {reasons}"})
-        out.append({"id": m["id"], "spec": spec, "closed": "not_a_miss", "base": base})
+        out.append({"id": m["id"], "spec": spec, "closed": "not_a_miss", "base": base,
+                    "why": f"recorded under the unresolved name {m.get('spec')}"})
     return out
 
 
@@ -964,7 +965,7 @@ def main() -> int:
                  if out.get("uncompared") else "")
               + (f" — {out['why']}" if out.get("why") else "")
               + (f"\n  base: {out['base']}" if out.get("base") else "")
-              + "".join(f"\n  {r['id']} {r['spec']}: closed as not_a_miss (recorded over an empty range; "
+              + "".join(f"\n  {r['id']} {r['spec']}: closed as not_a_miss ({r.get('why', 'recorded over an empty range')}; "
                         f"picked over {r['base'][:12]}..)" for r in out.get("rechecked", []))
               + (f"\n  note: {out['note']}" if out.get("note") else ""))
         if out["misses"] or out["state"] == "broken":

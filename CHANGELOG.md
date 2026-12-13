@@ -17,6 +17,14 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-13 — ci-check says why it closed a bare-name miss
+
+- **A running build sees:** when `impact.py ci-check` closes a miss recorded under a bare file name, its line now reads
+  "closed as not_a_miss (recorded under the unresolved name …)". It used to say "recorded over an empty range", which is
+  the reason for a different kind of re-check. What is closed, and the evidence written, are unchanged.
+- **Planning sees:** nothing.
+- **What to do now:** nothing.
+
 ## 2026-12-12 — Every owner defect, gap and new wish carries a lesson for the planner
 
 The owner, 2026-12-12: "Each defect I find, each feature creep is a learning opportunity that the planner agent
