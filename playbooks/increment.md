@@ -5,6 +5,11 @@ Adopted by AIP-aeom-core-011 (`governance_rules.json#change_intake`).
 
 ## 1. Classify first
 
+Every owner change request starts with `python aeom/scripts/findings.py intake --project <dir> --kind gap|new_wish
+--what "<their words>" (--lesson KP-… | --no-lesson "<why>") --actor <you>`. It records the class and the lesson
+the planner should learn from it (rule: `governance_rules.json#change_intake.lesson`; how to write it:
+`playbooks/knowledge.md`). A defect is recorded with `defects.py add` instead, which asks for the same.
+
 | Class | Meaning | Route |
 |---|---|---|
 | Defect | The product breaks an acceptance item | `defects.py add`; fix; no increment |
