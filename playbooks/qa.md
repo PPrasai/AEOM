@@ -15,7 +15,7 @@ where the budget allows, and executable checks.
 | The Product Overview and contracts are frozen | Writes the acceptance suite and its locked specs | `acceptance.json`, spec files under a locked path |
 | An implementer marks a capability complete | Runs the three layers below | Verdicts (`acceptance.py mark`), defects (`defects.py add`) |
 | Before a deploy | Runs `build_gate.py --stage done` and one evaluator pass on the release commit | Gate evidence, verdicts |
-| A defect escaped to the owner or production | Proposes the lesson and the missing item class | `knowledge.py propose`, a change request on the suite |
+| A defect escaped to the owner or production | Proposes the lesson and the missing item class | `knowledge.py propose --from DEF-…`, then `defects.py add --lesson KP-…` (required); a change request on the suite |
 
 ## Three layers of checks
 

@@ -17,6 +17,29 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-12 — Every owner defect, gap and new wish carries a lesson for the planner
+
+The owner, 2026-12-12: "Each defect I find, each feature creep is a learning opportunity that the planner agent
+should have thought about. We want to evolve the AEOM." Until now the lesson depended on the orchestrator
+remembering `knowledge.py propose`. The tools now ask for it. **Instructions changed:** re-read `aeom/CLAUDE.md`.
+
+- **A running build sees:** `defects.py add --found-by owner|production` is refused unless it carries
+  `--lesson KP-NNNN` (an existing proposal or entry) or `--no-lesson "<why planning could not have foreseen it>"`
+  (20 characters or more). The refusal shows the `knowledge.py propose --from DEF-… ` command to run first. The
+  lesson is stored on the defect. Other `--found-by` values are unchanged. New: `findings.py intake --project … --kind
+  gap|new_wish --what "…" (--lesson … | --no-lesson …) --actor …` records a change request after release (IN-001) in
+  `.aeom/findings.jsonl`; every owner change request starts with it (`playbooks/increment.md`). `knowledge.py propose`
+  takes `--from <DEF-/ESC-/IF-/IN- id>` (and `--project <slug>`), stored on the proposal.
+- **Planning sees:** `playbooks/knowledge.md`, "Lessons from the owner's findings": write the lesson as the question a
+  planner should have asked, give the case as the example, set `--phase` to the phase that should have caught it.
+  Rule: `governance_rules.json#change_intake.lesson`.
+- **What to do now:** once per project, run `python aeom/scripts/knowledge.py lessons-due --project <dir>`. It lists
+  owner and production defects and intakes recorded before this change with no lesson; propose one for each with
+  `--from <id> --project <slug>` (that clears it from the list). It is a report: no gate reads it.
+- **Not affected:** defects found by qa, evaluator, reviewer or implementer; the gates; `findings.py add`, `list`,
+  `stats` (intakes are not counted as findings).
+- Self-test: `test_aip011.py` "owner_lessons" (seven checks), red on the old scripts, green now.
+
 ## 2026-12-12 — A CI failure named by its file name alone is no longer a false miss
 
 CI's Playwright report names a test by its file name only (`settings.spec.ts`). `impact.py` turned that into a test

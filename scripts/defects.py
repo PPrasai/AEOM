@@ -6,6 +6,8 @@
                               --actor <who> [--capability CAP-001] [--item AC-001]
                               [--found-by qa|evaluator|reviewer|implementer|owner|production]
                               [--change-class defect|gap] [--kind product|test_race]
+                              [--lesson KP-0001 | --no-lesson "<why planning could not have foreseen it>"]
+                              [--knowledge-dir <dir>]
     python defects.py resolve --project <dir> --id DEF-001 --evidence <file> --actor <who>
                               [--owner-ack "<the owner's words>"]      # required for a blocker
                               [--fix-commit <sha>]                     # required for a test_race
@@ -21,6 +23,12 @@ A test_race is a test that fails because it measured before the app settled (a r
 the screen showed before the save reached the store). It is resolved with --fix-commit, which is refused if it
 adds a sleep, a retry or a longer timeout (aeom_lib.timing_fix_problems; recipe ui-checks-playwright.md#settled).
 
+A defect found by the owner or in production (--found-by owner|production) names its lesson: --lesson KP-NNNN
+(an existing knowledge proposal or entry) or --no-lesson "<why planning could not have foreseen it>" (20
+characters or more). Without one, add is refused and shows the knowledge.py propose command to run first. Each
+such defect is a question the planner should have asked (playbooks/knowledge.md, "Lessons from the owner's
+findings"). Other --found-by values are unchanged.
+
 The log is .aeom/defects.jsonl, append-only and written only by this script (the hooks deny hand edits).
 A defect found by the owner or in production escaped the build loop: record the lesson as a knowledge
 proposal (knowledge.py propose) and add the acceptance item class that would have caught it.
@@ -34,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aeom_lib as lib
+import knowledge
 
 SEVERITIES = ["blocker", "major", "minor"]
 FOUND_BY = ["qa", "evaluator", "reviewer", "implementer", "owner", "production"]
@@ -91,6 +100,9 @@ def main() -> int:
     ap.add_argument("--change-class", default="defect", choices=["defect", "gap"])
     ap.add_argument("--kind", default="product", choices=["product", "test_race"],
                     help="add: test_race = the test measured before the app settled")
+    ap.add_argument("--lesson", help="add, owner/production: the knowledge proposal or entry (KP-0001) holding the lesson")
+    ap.add_argument("--no-lesson", help="add, owner/production: why planning could not have foreseen it (20+ characters)")
+    ap.add_argument("--knowledge-dir", default=None)
     ap.add_argument("--id", help="resolve: REQUIRED")
     ap.add_argument("--owner-ack", help="resolve: REQUIRED for a blocker. The owner's words")
     ap.add_argument("--fix-commit", help="resolve: REQUIRED for a test_race. The commit that makes the test wait")
@@ -107,7 +119,11 @@ def main() -> int:
         ev = _evidence(proj, a.evidence)
         with lib.file_lock(log_path(proj)):         # parallel implementers: one id per defect
             did = f"DEF-{len(all_defects(proj)) + 1:03d}"
-            lib.append_jsonl(log_path(proj), {
+            lesson = {}
+            if a.found_by in knowledge.LESSON_SOURCES:
+                lesson = knowledge.lesson_fields(Path(a.knowledge_dir) if a.knowledge_dir else None, a.lesson,
+                                                 a.no_lesson, did, proj.name, f"A defect found by the {a.found_by}")
+            lib.append_jsonl(log_path(proj), {**lesson,
                 "event": "open", "id": did, "ts": lib.utc_now(), "severity": a.severity, "title": a.title,
                 "clause": a.clause, "repro": a.repro, "evidence": ev, "actor": a.actor,
                 "capability": a.capability, "item": a.item, "found_by": a.found_by, "change_class": a.change_class,
@@ -116,8 +132,8 @@ def main() -> int:
         if a.severity == "blocker":
             print("BLOCKER: every gate stage is red until it is resolved. Stop the build and tell the owner now.")
         if a.found_by in {"owner", "production"}:
-            print("ESCAPED: this defect got past the build loop. Propose the lesson (knowledge.py propose) and add "
-                  "the acceptance item class that would have caught it.")
+            print("ESCAPED: this defect got past the build loop. Add the acceptance item class that would have caught "
+                  "it, and tell the Knowledge Manager (the lesson is recorded on the defect).")
         return 0
 
     if a.command == "resolve":

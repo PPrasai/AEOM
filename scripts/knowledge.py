@@ -7,6 +7,8 @@ Any agent proposes; only the Knowledge Manager writes; only the owner promotes a
                                   --evidence <project>:<ref> [--evidence …] --by <actor>
                                   [--phase plan,implement,review,evaluate] [--domain postgres,offline-sync]
                                   [--applies "<where it applies>"] [--not "<where it does not>"]
+                                  [--from DEF-001|ESC-001|IF-001|IN-001 [--project <slug>]]   # the finding it came from
+    python knowledge.py lessons-due --project <dir>                 # old owner/production defects and intakes with no lesson
     python knowledge.py proposals                                   # open proposals
     python knowledge.py curate    --proposal KP-0001 (--accept | --reject --why "<reason>" | --merge-into KE-0001)
                                   --actor knowledge-manager [--recheck-days 180]
@@ -22,6 +24,10 @@ Any agent proposes; only the Knowledge Manager writes; only the owner promotes a
 Entry: claim, type, status (hypothesis | observed_once | confirmed | rule | expired | merged), evidence
 (project + reference), sample size (the number of distinct projects in the evidence, computed), scope (where it
 applies and where it does not), tags (phase, domain), re-check date, usage (who cited it, when).
+
+An owner or production defect, and a gap or new wish after release, must name its lesson (defects.py add,
+findings.py intake): `--lesson KP-…` or `--no-lesson "<why planning could not have foreseen it>"`.
+How to write the lesson: playbooks/knowledge.md, "Lessons from the owner's findings".
 
 Guardrails enforced here:
   * an entry backed by one project stays `observed_once` and cannot become a rule (promote refuses);
@@ -48,6 +54,53 @@ TYPES = ["engineering", "product", "domain", "user_evidence", "process"]
 RANK = {"rule": 0, "confirmed": 1, "observed_once": 2, "hypothesis": 3}
 LIVE = set(RANK)
 REF_RE = re.compile(r"\b(?:DIS|SPK|CON|AS|TOR|PO|SPEC|ACC|AIP)-([a-z0-9]+(?:-[a-z0-9]+)*)-\d{3,}")
+
+
+LESSON_RE = re.compile(r"^K[PE]-\d{4,}$")
+LESSON_SOURCES = {"owner", "production"}
+
+
+def lesson_fields(kdir: Path | None, lesson: str | None, no_lesson: str | None, source_id: str, project: str,
+                  what: str) -> dict:
+    """The lesson link of an owner or production defect, a gap or a new wish; dies with the command to run first."""
+    lesson, no_lesson = (lesson or "").strip(), (no_lesson or "").strip()
+    if lesson and no_lesson:
+        lib.die("give --lesson or --no-lesson, not both")
+    if lesson:
+        base = Base(kdir or lib.aeom_root() / "knowledge")
+        known = set(base.proposals()) | {e["id"] for e in base.data["entries"]}
+        if not LESSON_RE.match(lesson) or lesson not in known:
+            lib.die(f"--lesson {lesson} is not a proposal or an entry in {base.dir}. Propose it first: "
+                    f"knowledge.py propose --from {source_id} --project {project} ...")
+        return {"lesson": lesson}
+    if no_lesson:
+        if len(no_lesson) < 20:
+            lib.die("--no-lesson needs at least 20 characters: why planning could not have foreseen this")
+        return {"no_lesson": no_lesson}
+    lib.die(f"{what} is a learning opportunity for the planner (owner 2026-12-12). Record the lesson first:\n"
+            f"  python aeom/scripts/knowledge.py propose --from {source_id} --project {project} --claim \"<the question "
+            f"a planner should have asked>\" --type product --phase plan --evidence {project}:{source_id} --by <you>\n"
+            f"then repeat this command with --lesson KP-NNNN. If planning really could not have foreseen it: "
+            f"--no-lesson \"<why, at least 20 characters>\". How to write it: playbooks/knowledge.md.")
+
+
+def lessons_due(proj: Path, base: Base) -> list[tuple[str, str]]:
+    """Owner/production defects and intakes with neither a lesson nor a reason, and no proposal made from them."""
+    keys = {proj.name, str(lib.project_config(proj).get("project") or proj.name)}
+    covered = {p["from"] for p in base.proposals().values() if p.get("from")
+               and (p.get("from_project") in keys or any(x.get("project") in keys for x in p.get("evidence", [])))}
+    due = []
+    seen: dict[str, dict] = {}
+    for e in lib.read_jsonl(proj / ".aeom" / "defects.jsonl"):
+        if e.get("event") == "open":
+            seen[e["id"]] = e
+    for did, e in seen.items():
+        if e.get("found_by") in LESSON_SOURCES and not (e.get("lesson") or e.get("no_lesson")) and did not in covered:
+            due.append((did, f"[{e.get('found_by')}] {e.get('title', '')}"))
+    for e in lib.read_jsonl(proj / ".aeom" / "findings.jsonl"):
+        if e.get("event") == "intake" and not (e.get("lesson") or e.get("no_lesson")) and e["id"] not in covered:
+            due.append((e["id"], f"[{e.get('kind')}] {e.get('what', '')}"))
+    return due
 
 
 class Base:
@@ -170,7 +223,7 @@ def new_entry(base: Base, claim: str, typ: str, evidence: list[dict], tags: dict
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["propose", "proposals", "curate", "promote", "contradict", "pack", "cite",
+    ap.add_argument("command", choices=["propose", "proposals", "lessons-due", "curate", "promote", "contradict", "pack", "cite",
                                         "expire-check", "report", "index", "import-gotchas"])
     ap.add_argument("--knowledge-dir", default=None)
     ap.add_argument("--claim")
@@ -182,6 +235,7 @@ def main() -> int:
     ap.add_argument("--domain")
     ap.add_argument("--applies", default="")
     ap.add_argument("--not", dest="not_", default="")
+    ap.add_argument("--from", dest="from_id", help="propose: the finding this lesson came from (DEF-, ESC-, IF- or IN- id)")
     ap.add_argument("--proposal")
     ap.add_argument("--accept", action="store_true")
     ap.add_argument("--reject", action="store_true")
@@ -211,6 +265,12 @@ def main() -> int:
                "type": a.typ, "evidence": parse_evidence(a.evidence), "by": a.by,
                "tags": {"phase": csv(a.phase), "domain": csv(a.domain)},
                "scope": {"applies": a.applies.strip(), "not": a.not_.strip()}}
+        if (a.from_id or "").strip():
+            if not re.match(r"^(DEF|ESC|IF|IN)-\d+$", a.from_id.strip()):
+                lib.die("--from names a finding: DEF-001, ESC-001, IF-001 or IN-001")
+            rec["from"] = a.from_id.strip()
+            if a.project:
+                rec["from_project"] = a.project
         lib.append_jsonl(base.proposals_path, rec)
         print(f"OK: {rec['id']} proposed. The Knowledge Manager curates it (knowledge.py curate).")
         return 0
@@ -224,6 +284,20 @@ def main() -> int:
                 what = p.get("claim") or f"expire {p.get('entry')}: {p.get('why', '')}"
                 print(f"  {p['id']} ({p.get('kind')}, by {p.get('by')}): {what}")
             print(f"RESULT: {len(rows)} open proposal(s)")
+        return 0
+
+    if c == "lessons-due":
+        if not a.project:
+            lib.die("lessons-due needs --project <dir>")
+        proj = Path(a.project).resolve()
+        if not (proj / ".aeom" / "project.json").exists():
+            lib.die(f"{proj} is not an AEOM project")
+        due = lessons_due(proj, base)
+        for i, what in due:
+            print(f"  {i} {what}")
+            print(f"      knowledge.py propose --from {i} --project {proj.name} --claim \"<the question a planner should "
+                  f"have asked>\" ...")
+        print(f"RESULT: {len(due)} owner or production finding(s) without a lesson (a report; no gate reads it)")
         return 0
 
     if c == "curate":
