@@ -1366,6 +1366,466 @@
       "recheck_misses": 0,
       "source": "gotchas/ui-interaction.md",
       "status": "observed_once"
+    },
+    {
+      "id": "KE-0050",
+      "claim": "In WebKit (Safari, iOS), navigator.serviceWorker.register() can stay pending while a new worker is waiting, so workbox-window's waiting/controlling events and its registration never arrive. An update prompt must read registration.waiting from getRegistration(), post SKIP_WAITING to it, listen to navigator.serviceWorker controllerchange, and reload after a timeout; and its e2e must reopen the app with a worker already waiting, in WebKit.",
+      "type": "engineering",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "DEF-017"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "implementation"
+        ],
+        "domain": [
+          "pwa"
+        ]
+      },
+      "scope": {
+        "applies": "",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0002",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0051",
+      "claim": "A saved thing that can only be created as a side effect of another action (a preset made only by logging a meal with an amount) is invisible to users: give it its own Add action, and when the side effect does not happen (no amount, so no preset), say so. PetCare's owner concluded 'I cannot have multiple preset meals' although the code allowed them.",
+      "type": "product",
+      "evidence": [
+        {
+          "project": "apps/web/src/application/log-service.ts",
+          "ref": "169 (petcare 483821e); owner report 2026-12-12"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "specification"
+        ],
+        "domain": [
+          "ui"
+        ]
+      },
+      "scope": {
+        "applies": "",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0007",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0052",
+      "claim": "Every thing a user creates needs its whole lifecycle planned, logs included: create, see it was saved where they are, find it again in a place of its own (not only a mixed feed), edit, delete, and who may do each. PetCare planned meals as one-tap logs and shipped with no meals list, no lasting sign a meal was logged, and no edit or delete after the toast's Undo; the owner found all three in use. Planners: run the scope matrix's lifecycle columns on every record type, and treat 'log' records like any other.",
+      "type": "product",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "owner-report-2026-12-12-meals"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "overview"
+        ],
+        "domain": [
+          "ui"
+        ]
+      },
+      "scope": {
+        "applies": "apps where users record events (logs, entries, check-ins)",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0008",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0053",
+      "claim": "One-tap actions that record something (log a meal, tick a dose) in a shared household need a lasting 'done' state on the thing tapped (last done, by whom, when) and a guard against repeats within a short window; a toast is gone before the second person looks. Without it duplicates are likely.",
+      "type": "product",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "owner-report-2026-12-12-meals"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "specification"
+        ],
+        "domain": [
+          "ui"
+        ]
+      },
+      "scope": {
+        "applies": "shared or multi-user apps with quick-log actions",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0009",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0054",
+      "claim": "A layout rule written in the spec but not tied to a check drifts: SPEC-petcare-004 5.7.4 asked segmented fields to wrap, nothing tested it, and 'Year-month-day' broke over three lines (DEF-065); a pinned Save button had no surface behind it (DEF-064). For every CSS rule in a spec that protects readability, name the check (for example: the longest label of each segmented control stays on one line at 390 and 1280).",
+      "type": "process",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "DEF-065"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "specification"
+        ],
+        "domain": [
+          "ui"
+        ]
+      },
+      "scope": {
+        "applies": "",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0012",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0055",
+      "claim": "Ask in brainstorm, for any app that keeps a user's data: does the product need to work with no account at all, and what does a user lose then? Follow-ups: where does their data live and how is it lost (device reset or loss; on iPhone and iPad an uninstalled web app's storage is deleted after about 7 days without a visit); how do they move it to a new device (export AND import as a pair, in a versioned file format); how do they later move it into an account without duplicates; which features need the server (push reminders, sharing, public links, calendar feeds) and what they see instead; how they are asked to install the app. PetCare planned account-only use plus a throwaway demo, and the owner asked for a no-account mode, backup import and an install prompt after release. Question form of KP-0010 and KP-0011 (merge candidates).",
+      "type": "product",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "ESC-020"
+        },
+        {
+          "project": "petcare",
+          "ref": "owner-request-2026-12-12-no-account-mode"
+        },
+        {
+          "project": "petcare",
+          "ref": "owner-request-2026-12-12-install-prompt"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "brainstorm",
+          "overview",
+          "plan"
+        ],
+        "domain": [
+          "offline-sync",
+          "product",
+          "ui"
+        ]
+      },
+      "scope": {
+        "applies": "apps that store user data, especially installable web apps and local-first apps",
+        "not": "products whose whole value is shared or server-side (a booking system, a marketplace), where the account is the product"
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0014",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0056",
+      "claim": "When a contract change ties fields together (a pair that must be written together), list every write path of the record before freezing: normal edit, field merge, conflict restore, undo, import. Per-field paths such as a conflict restore split the pair.",
+      "type": "engineering",
+      "evidence": [
+        {
+          "project": "PetCare CON-003 0.10.0 domain review 2026-12-13 (IF-094)",
+          "ref": "ConflictService restored one field of the quantity/unit pair"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "contracts"
+        ],
+        "domain": [
+          "sync"
+        ]
+      },
+      "scope": {
+        "applies": "offline-first sync with per-field merge or conflicts",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0015",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0057",
+      "claim": "A sprint plan that splits one shared file between parallel sprints by region (en.ts key blocks, pebble.css blocks) cannot run in parallel: worktree.py gives each file one owner across ALL open worktrees, even on different build branches. Plan such sprints in sequence, or give the shared edit to one sprint and have the other log it, and check two builds planned to run at once for shared files.",
+      "type": "process",
+      "evidence": [
+        {
+          "project": "[E1] petcare 2026-12-13",
+          "ref": "worktree.py refused pr4-03-flow (en.ts owned by inc002-03-core) and blocks inc002-04 with 05 (en.ts, pebble.css) and pr4-05/10/12 with meals (pebble.css, CareLists.tsx); worktree.py:107-109"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "planning"
+        ],
+        "domain": []
+      },
+      "scope": {
+        "applies": "parallel sprint plans; two builds at once",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0019",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0058",
+      "claim": "When a plan lists the layout-fingerprint states a change may alter, derive the list from the changed components (every state whose screen renders them, found by searching the states file), not from the feature's own states; and a new state that pins the clock or adds data runs after every state that does not.",
+      "type": "process",
+      "evidence": [
+        {
+          "project": "petcare/.aeom/discoveries/DIS-petcare-026.md (INC-002",
+          "ref": "S-14 today missed; 11 later states shifted by mid-list pinned-clock states)"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "planning"
+        ],
+        "domain": [
+          "ui-testing"
+        ]
+      },
+      "scope": {
+        "applies": "plans that change a shared component and add fingerprint or screenshot states",
+        "not": "states that only open a screen without changing data or the clock"
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0021",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0059",
+      "claim": "Raise a change request on a frozen artifact only inside the planning pause that applies it and freezes it again: build_session.py resume refuses while any artifact is mid-change, so a change request waiting on the owner for unrelated future work keeps the whole build paused, with its locks and Stop gate lifted.",
+      "type": "process",
+      "evidence": [
+        {
+          "project": "petcare 2026-12-13",
+          "ref": "PO-petcare-002 change request (seq 473, no-account mode) raised during an active INC-002/PR 4 build; resume refused after the PR 4 close pause ('still mid-change: PO-petcare-002')"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "build"
+        ],
+        "domain": [
+          "harness"
+        ]
+      },
+      "scope": {
+        "applies": "any project with an active build session and planning for later work",
+        "not": "change requests the current build needs"
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0022",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0060",
+      "claim": "A <dialog> that animates out with 'overlay'/'display' allow-discrete stays drawn after close(). When close() has no opener to restore (it was disabled or swapped while the dialog was open), focus stays on the closing control inside the dialog, not on body, so focus-return code that waits for 'focus lost' does nothing, and Chromium drops focus to body later. Blur the active element inside the dialog just before close(): close() still restores to a live opener, and otherwise the loss shows at once to the owner's effect.",
+      "type": "engineering",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "DEF-075"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "implementation"
+        ],
+        "domain": [
+          "web-ui"
+        ]
+      },
+      "scope": {
+        "applies": "web UI with exit-animated modal dialogs and app-managed focus return",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0023",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0061",
+      "claim": "A dialog or sheet whose body is lazy-loaded (React.lazy in a Suspense with no fallback) is visible and named before its body arrives. A test that reads its content, text or fields must first wait for proof the body arrived (for example toContainText(/\\S/) or a field visible), never only for the dialog to be visible.",
+      "type": "engineering",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "616e63e"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "implementation"
+        ],
+        "domain": [
+          "ui-testing"
+        ]
+      },
+      "scope": {
+        "applies": "e2e specs that read or compare the content of stacked or lazily loaded dialogs",
+        "not": "dialogs whose body is bundled eagerly"
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0024",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0062",
+      "claim": "A gate's e2e stack (stack script + preview server) that outlives its run keeps its Testcontainers client connected, so Ryuk reaps nothing and containers pile up (78 seen). Before a heavy run, look for orphaned stack/preview node processes from an earlier gate and stop them.",
+      "type": "process",
+      "evidence": [
+        {
+          "project": "petcare HANDOFF 2026-12-14",
+          "ref": "orphan stack.aeom.ts + vite preview :4373 since 2026-12-13 16:39 UTC held 78 containers"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "implement"
+        ],
+        "domain": [
+          "testing"
+        ]
+      },
+      "scope": {
+        "applies": "",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0025",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0063",
+      "claim": "A frame-budget e2e that jumps a fake clock past a sync debounce measures the sync's database and network work as the animation's. Run the clock to the sync, wait for its end (pending count 0 and the status no longer syncing), then measure the rest. And never read getComputedStyle for a CSS token inside a React commit: read it once and keep it, cleared on a prefers-reduced-motion change.",
+      "type": "engineering",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "DEF-076"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "implement"
+        ],
+        "domain": [
+          "web-perf"
+        ]
+      },
+      "scope": {
+        "applies": "Playwright page.clock + frame-timing checks; CSS custom-property tokens read from JS",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0026",
+      "status": "observed_once"
+    },
+    {
+      "id": "KE-0064",
+      "claim": "In an offline-first client, a sync engine's own applied changes (push results, pulled records) must refresh queries but never ask the scheduler for another sync. Only local writes do. Otherwise every sync that changes anything queues an empty follow-up sync one debounce later.",
+      "type": "engineering",
+      "evidence": [
+        {
+          "project": "petcare",
+          "ref": "DEF-076"
+        }
+      ],
+      "tags": {
+        "phase": [
+          "implement"
+        ],
+        "domain": [
+          "sync"
+        ]
+      },
+      "scope": {
+        "applies": "client sync schedulers with change hooks",
+        "not": ""
+      },
+      "created": "2026-12-14",
+      "updated": "2026-12-14",
+      "recheck": "2027-06-12",
+      "recheck_days": 180,
+      "recheck_misses": 0,
+      "source": "KP-0027",
+      "status": "observed_once"
     }
   ]
 }
