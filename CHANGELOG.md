@@ -17,6 +17,20 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-14 — 15 PetCare lessons join the knowledge base (KE-0050 to KE-0064)
+
+- **A running build sees:** `knowledge.py pack` may now return these entries (all `observed_once`): the WebKit service-worker
+  update (KE-0050), side-effect-only records and whole record lifecycles (KE-0051, KE-0052), one-tap "done" state
+  (KE-0053), layout rules tied to checks (KE-0054), the no-account brainstorm question (KE-0055, KP-0010 and KP-0011
+  merged into it), write paths of paired fields (KE-0056), shared files between parallel sprints (KE-0057), fingerprint
+  states from changed components (KE-0058), change requests only inside their planning pause (KE-0059), closing
+  dialogs and focus (KE-0060), lazy dialog bodies in tests (KE-0061), orphaned gate stacks and Ryuk (KE-0062), fake
+  clocks vs sync debounce and style reads in a commit (KE-0063), sync engines that request their own syncs (KE-0064).
+- **Planning sees:** the same entries in the brainstorm, contracts and implement packs.
+- **What to do now:** nothing. The GymKhata proposals (KP-0001, 0003 to 0006, 0013, 0016 to 0018, 0020, 0028) are
+  still open for GymKhata's Knowledge Manager.
+- **Not affected:** scripts, hooks and gates.
+
 ## 2026-12-13 — ci-check says why it closed a bare-name miss
 
 - **A running build sees:** when `impact.py ci-check` closes a miss recorded under a bare file name, its line now reads
