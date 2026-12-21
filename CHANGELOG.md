@@ -17,6 +17,18 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-21 — New skill `change-impact`: run only the tests a change can break
+
+- **A running build sees:** nothing changes in scripts, hooks or gates. A new skill, `skills/change-impact/SKILL.md`, tells an
+  agent how to pick tests before it runs any: related unit tests from the runner, database tests only for migrations,
+  schema or policies, e2e from `impact.py select` through `heavy.py run`. The whole suite runs only once before a merge
+  to main, or when the owner asks. It reports each selected test with its reason, and says how to record a miss
+  (`impact.py triage`, `verify-fix`) without widening or sleeping.
+- **Planning sees:** the same skill. A project with an e2e suite should have `.aeom/impact.json` so step 4 works.
+- **What to do now:** run `python aeom/scripts/install_workspace.py` once to link the skill into the workspace, then use
+  it whenever you are about to run tests.
+- **Not affected:** `impact.py`, `heavy.py`, gates and the six self-tests (no script or hook changed).
+
 ## 2026-12-14 — 15 PetCare lessons join the knowledge base (KE-0050 to KE-0064)
 
 - **A running build sees:** `knowledge.py pack` may now return these entries (all `observed_once`): the WebKit service-worker
