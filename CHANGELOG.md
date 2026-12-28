@@ -31,7 +31,8 @@ at once, but a session that is already running still holds the instructions it l
   out of tokens (state files, taking over drafts and code after 30 minutes, state custody only by explicit release, what is
   never taken over).
 - **What to do now:** nothing, unless a second client works on your project. Then agree on the folder, the names and
-  the roles first (§2). There are now seven self-tests: `test_imcp.py` joins the six.
+  the roles first (§2). There are now nine self-tests: `test_imcp.py`,
+  `test_prewrite.py` and `test_run_receipt.py` join the six.
 - **Not affected:** subagents and parallel sprints inside one session; `build_session.py delegate`; the owner board.
 - **Limits:** names are advisory, and a letter cannot start a closed or token-limited session. The takeover rule has
   not yet been used in a real outage.
@@ -44,7 +45,7 @@ at once, but a session that is already running still holds the instructions it l
 
 ## 2026-12-28 | Optional receipts for direct checks
 
-- Running builds and gates are unchanged. For checks outside the gate use `python scripts/run_receipt.py --project <checkout> [--build-id-file <marker>] -- <executable> <args>` (Python 3.11+).
+- Running builds and gates are unchanged. For checks outside the gate use `python scripts/run_receipt.py --project <checkout> [--build-id-file <marker>] -- <executable> <args>`.
 - Planning and review can compare HEAD, staged and unstaged changes, untracked inputs and an optional build marker at both boundaries. Read the run ID in stderr and inspect `.aeom/evidence/run-receipts/<id>.json`. A start record alone is incomplete. The wrapper preserves normal child exit codes and stores no raw arguments or output.
 - Use an independently observed serving-instance marker. A local marker alone cannot prove which server answered. Equal endpoints cannot rule out changes between samples. Ignored files, nested repository contents, external dependencies and harness metadata are outside the input claim. A receipt is evidence for review, never gate credit or permission. Clients not using this wrapper are unaffected.
 

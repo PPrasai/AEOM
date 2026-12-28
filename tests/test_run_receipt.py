@@ -1,5 +1,6 @@
 """Direct-run evidence controls in isolated Git repositories."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -45,6 +46,19 @@ class Receipt(unittest.TestCase):
         self.assertEqual(result["assessment"], "source endpoints match, build unknown")
         self.assertEqual(self.invoke([sys.executable, "-c", "exit(7)"], 7)["exit_code"], 7)
         self.assertEqual(self.invoke(["missing-binary-for-receipt-test"], 127)["outcome"], "launch_failed")
+
+    def test_command_script_on_path(self):
+        """npx and npm are .cmd files on Windows: a bare name must still start them and keep their exit code."""
+        with tempfile.TemporaryDirectory() as tools:
+            tool = Path(tools) / ("fake-npx.cmd" if os.name == "nt" else "fake-npx")
+            tool.write_text("@exit /b 5\n" if os.name == "nt" else "#!/bin/sh\nexit 5\n", encoding="utf-8")
+            tool.chmod(0o755)
+            old = os.environ["PATH"]
+            os.environ["PATH"] = tools + os.pathsep + old
+            try:
+                self.assertEqual(self.invoke(["fake-npx", "test"], 5)["outcome"], "exited")
+            finally:
+                os.environ["PATH"] = old
 
     def test_build(self):
         marker = ".aeom/build-id"

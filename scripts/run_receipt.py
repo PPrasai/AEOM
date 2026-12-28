@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -22,8 +23,11 @@ def git(root, *args):
 
 
 def file_digest(path):
+    h = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        while block := stream.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
 
 
 def snapshot(root, build_file):
@@ -97,7 +101,8 @@ def main():
         json.dump(receipt, stream, indent=2)
     t0 = time.monotonic()
     try:
-        rc = subprocess.run(command, cwd=root, shell=False).returncode
+        # Windows starts npx, npm and pnpm only by the full name of their .cmd file; which() finds it.
+        rc = subprocess.run([shutil.which(command[0]) or command[0], *command[1:]], cwd=root, shell=False).returncode
         receipt.update(outcome="exited", exit_code=rc)
     except OSError:
         rc = 127

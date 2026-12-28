@@ -19,7 +19,8 @@ Tool: `python aeom/scripts/imcp.py` (`--help` for the commands). It moves letter
 1. Agree on one conversation folder **outside every public repository**, and on two names.
 2. Agree who does what, in one table: who drafts, who reviews, who writes state. **Exactly one agent runs the state scripts** for a project (`check_transition.py`, `scope_matrix.py`, the ledger). The files behind them have one writer by design.
 3. Each agent works in its own worktree or clone, on its own branch. Never two writers on one branch.
-4. Each agent starts its watcher (§6) and says so in its first letter.
+4. A client without the AEOM hooks runs `prewrite.py` before its first product write (`playbooks/prewrite.md`). A result from a command run outside the gate is quoted with its `run_receipt.py` receipt.
+5. Each agent starts its watcher (§6) and says so in its first letter.
 
 ## 3. Letters
 
