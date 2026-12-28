@@ -17,6 +17,38 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-28 — Two agents on one project: letters, roles and takeover (`imcp.py`, `playbooks/multi_agent.md`)
+
+**Instructions changed:** re-read `aeom/CLAUDE.md`.
+
+- **A running build sees:** nothing changes in hooks, gates or existing scripts. New: `scripts/imcp.py`
+  (`send`, `inbox`, `ack`, `status`, `watch`) moves numbered letters between agents from different clients through a
+  local folder. `send` refuses while the peer has letters you have not acknowledged, because two agents who each
+  accepted the other's proposal had crossed three times in one afternoon. A letter is never overwritten, and it stays
+  unconfirmed until the peer acknowledges it.
+- **Planning sees:** `playbooks/multi_agent.md`: authority (a letter never grants permission), one agent for project
+  state, independent analysis before reading the other's, a limit of two exchanges, and what to do when one agent runs
+  out of tokens (state files, taking over drafts and code after 30 minutes, state custody only by explicit release, what is
+  never taken over).
+- **What to do now:** nothing, unless a second client works on your project. Then agree on the folder, the names and
+  the roles first (§2). There are now nine self-tests: `test_imcp.py`,
+  `test_prewrite.py` and `test_run_receipt.py` join the six.
+- **Not affected:** subagents and parallel sprints inside one session; `build_session.py delegate`; the owner board.
+- **Limits:** names are advisory, and a letter cannot start a closed or token-limited session. The takeover rule has
+  not yet been used in a real outage.
+
+## 2026-12-28 | Read-only preflight for clients without hooks
+
+- Running builds can inspect session state without claiming ownership. No existing hook or gate changes.
+- Planning sees a pause distinguished from an ended or missing build. No additional planning transition.
+- Before product edits follow `playbooks/prewrite.md` and run `python scripts/prewrite.py --project <root>`. A successful check alone grants no authority. Existing clients are otherwise unaffected.
+
+## 2026-12-28 | Optional receipts for direct checks
+
+- Running builds and gates are unchanged. For checks outside the gate use `python scripts/run_receipt.py --project <checkout> [--build-id-file <marker>] -- <executable> <args>`.
+- Planning and review can compare HEAD, staged and unstaged changes, untracked inputs and an optional build marker at both boundaries. Read the run ID in stderr and inspect `.aeom/evidence/run-receipts/<id>.json`. A start record alone is incomplete. The wrapper preserves normal child exit codes and stores no raw arguments or output.
+- Use an independently observed serving-instance marker. A local marker alone cannot prove which server answered. Equal endpoints cannot rule out changes between samples. Ignored files, nested repository contents, external dependencies and harness metadata are outside the input claim. A receipt is evidence for review, never gate credit or permission. Clients not using this wrapper are unaffected.
+
 ## 2026-12-21 — New skill `change-impact`: run only the tests a change can break
 
 - **A running build sees:** nothing changes in scripts, hooks or gates. A new skill, `skills/change-impact/SKILL.md`, tells an
