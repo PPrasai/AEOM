@@ -30,11 +30,12 @@ Each tool is deterministic: same inputs → same verdict, exit code 0/1, `--json
 | `lane.py run|status --project <dir>` | AIP-011. Background gate on one commit in its own worktree. Off unless `build.json#lanes.enabled`. |
 | `knowledge_vcs.py init|snapshot|log --project <dir>` | AIP-011. Local git history for a project's `.aeom/` when the product repo does not track it; `check_transition.py` commits after each state change. |
 | `starter.py snapshot|list|apply` | AIP-011. Keep a green walking skeleton per stack and copy it into a new project. |
+| `imcp.py --root <dir> --actor <name> send|inbox|ack|status|watch` | Numbered letters between two agents that cannot call each other (`playbooks/multi_agent.md`). Never overwrites a letter, refuses to send while the peer has unacknowledged ones, refuses to acknowledge across a gap, reports what is unconfirmed or expired. Local files only; grants no authority. |
 | `aeom_lib.py` | Shared helpers (front-matter parsing, surgical scalar edits preserving comments, ledger lookup, semver bumps). Not a CLI. |
 
 ## Self-test
 
-`python aeom/tests/test_build_loop.py` (add `AEOM_TEST_NETWORK=1` for a real capture) builds a throwaway project and exercises every rule above through the real scripts and the real hook launcher. `python aeom/tests/test_aip011.py` does the same for the AIP-011 tools and gate-runner behaviour; `test_aip012.py` for test selection; `test_probation.py` for the 2026-12-06 probation fixes; `test_board.py` for the owner board.
+`python aeom/tests/test_build_loop.py` (add `AEOM_TEST_NETWORK=1` for a real capture) builds a throwaway project and exercises every rule above through the real scripts and the real hook launcher. `python aeom/tests/test_aip011.py` does the same for the AIP-011 tools and gate-runner behaviour; `test_aip012.py` for test selection; `test_probation.py` for the 2026-12-06 probation fixes; `test_board.py` for the owner board; `test_imcp.py` for letters between agents.
 
 ## Planned
 
