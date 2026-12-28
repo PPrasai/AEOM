@@ -17,6 +17,12 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-28 | Read-only preflight for clients without hooks
+
+- Running builds can inspect session state without claiming ownership. No existing hook or gate changes.
+- Planning sees a pause distinguished from an ended or missing build. No additional planning transition.
+- Before product edits follow `playbooks/prewrite.md` and run `python scripts/prewrite.py --project <root>`. A successful check alone grants no authority. Existing clients are otherwise unaffected.
+
 ## 2026-12-21 — New skill `change-impact`: run only the tests a change can break
 
 - **A running build sees:** nothing changes in scripts, hooks or gates. A new skill, `skills/change-impact/SKILL.md`, tells an
