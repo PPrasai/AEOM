@@ -17,6 +17,12 @@ at once, but a session that is already running still holds the instructions it l
 
 ---
 
+## 2026-12-28 | Optional receipts for direct checks
+
+- Running builds and gates are unchanged. For checks outside the gate use `python scripts/run_receipt.py --project <checkout> [--build-id-file <marker>] -- <executable> <args>` (Python 3.11+).
+- Planning and review can compare HEAD, staged and unstaged changes, untracked inputs and an optional build marker at both boundaries. Read the run ID in stderr and inspect `.aeom/evidence/run-receipts/<id>.json`. A start record alone is incomplete. The wrapper preserves normal child exit codes and stores no raw arguments or output.
+- Use an independently observed serving-instance marker. A local marker alone cannot prove which server answered. Equal endpoints cannot rule out changes between samples. Ignored files, nested repository contents, external dependencies and harness metadata are outside the input claim. A receipt is evidence for review, never gate credit or permission. Clients not using this wrapper are unaffected.
+
 ## 2026-12-21 — New skill `change-impact`: run only the tests a change can break
 
 - **A running build sees:** nothing changes in scripts, hooks or gates. A new skill, `skills/change-impact/SKILL.md`, tells an
