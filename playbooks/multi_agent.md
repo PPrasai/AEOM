@@ -56,7 +56,7 @@ A limit can end a session in the middle of a step, without warning. Prepare befo
 
 **When the other agent is silent**
 
-4. Continue everything that does not need it (`GOV-dont-wait`).
+4. Continue everything that does not need it (`GOV-dont-wait`). If it is close to a limit but still running, hold your letters until the reset: each one may wake it and use up what is left.
 5. If something does need it, send a `request` that names the item. After 30 minutes without an acknowledgement or a reply, or at once if its state file reports a limit, send a **takeover letter** that lists exactly what you take, and continue.
 6. Drafting, research and code can be taken over. Code continues on a **new branch copied from the other's**. Never edit its files or its worktree.
 7. A required independent review stays pending until an eligible reviewer performs it. The author's own check does not count. A fresh reviewer that has not seen the author's reasoning may give an interim opinion, marked "stand-in review", so that work which can be undone goes on. The returning agent may still raise findings.
